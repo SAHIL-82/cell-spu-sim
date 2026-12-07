@@ -54,9 +54,14 @@ struct Port {
     const IsolationPhase phase = spe.isolation;
     switch (request) {
       case 0:  // no supervisory pause of an isolated SPU
-        if (phase == IsolationPhase::Normal) set_status(spe.status & ~status::kRunning);
+        if (phase != IsolationPhase::Normal) break;
+        if (spe.pipeline_active && running())
+          spe.stop_requested = true;
+        else
+          set_status(spe.status & ~status::kRunning);
         break;
       case 1:
+        spe.stop_requested = false;
         if (!running() &&
             (phase == IsolationPhase::Normal || phase == IsolationPhase::Isolated))
           set_status((spe.status & status::kIsolated) | status::kRunning);

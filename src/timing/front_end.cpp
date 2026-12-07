@@ -101,11 +101,9 @@ void Engine::want_prefetch() {
   }
 }
 
-// Discards the inline stream and restarts it at `target`. The branch target
-// buffer survives (Handbook 24.3.3.4).
-void Engine::flush_to(std::uint32_t target, FlushReason reason) {
-  emit(Component::Branch, EventKind::Flush,
-       {static_cast<std::uint64_t>(reason), target, 0, 0});
+// Empties the issue and prefetch buffers and abandons their fetches. The branch
+// target buffer and its fetch stay.
+void Engine::reset_stream() {
   for (std::size_t i = 0; i < p.fetches.size();) {
     if (p.fetches.at(i).kind == LsClient::Hint)
       ++i;
@@ -115,6 +113,15 @@ void Engine::flush_to(std::uint32_t target, FlushReason reason) {
   const FetchLine smbtb = p.ilb.target;
   p.ilb = {};
   p.ilb.target = smbtb;
+}
+
+// Discards the inline stream and restarts it at `target`. The branch target
+// buffer survives (Handbook 24.3.3.4).
+void Engine::flush_to(std::uint32_t target, FlushReason reason) {
+  target = wrap(target);  // the limit register may have changed since it was formed
+  emit(Component::Branch, EventKind::Flush,
+       {static_cast<std::uint64_t>(reason), target, 0, 0});
+  reset_stream();
   p.issue_pc = target;
   const std::uint32_t base = wrap(target & ~(kHalfLine - 1));
   p.ilb.prefetch[0] = {LineState::Requested, base, {}};
@@ -191,17 +198,9 @@ void Engine::arm_hint(std::uint32_t trigger, std::uint32_t target, std::uint64_t
 // A correctly hinted taken branch: the target buffer becomes the inline stream.
 // It keeps its contents, so a hoisted hint serves every loop iteration.
 void Engine::switch_to_target() {
-  for (std::size_t i = 0; i < p.fetches.size();) {
-    if (p.fetches.at(i).kind == LsClient::Hint)
-      ++i;
-    else
-      p.fetches.erase(i);
-  }
-  const FetchLine smbtb = p.ilb.target;
-  p.ilb = {};
-  p.ilb.target = smbtb;
-  p.ilb.prefetch[0] = smbtb;
-  p.ilb.next_prefetch = wrap(smbtb.base + 2 * kHalfLine);
+  reset_stream();
+  p.ilb.prefetch[0] = p.ilb.target;
+  p.ilb.next_prefetch = wrap(p.ilb.target.base + 2 * kHalfLine);
   want_prefetch();
 }
 

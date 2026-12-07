@@ -118,3 +118,31 @@ TEST(Arbiter, DmaBeatsLoadsAndFetches) {
       last = e.cycle;
     }
 }
+
+// A DMA command must see the stores, and not overtake the loads, issued before
+// the channel write that enqueues it.
+TEST(ChannelOrdering, DmaSeesTheStoreJustAheadOfIt) {
+  Clock c;
+  c.spe().gpr[1] = splat32(0x1234);
+  c.spe().gpr[2] = splat32(mfc::kPut);
+  c.wr(16, kData);
+  c.wr(18, 0x100);
+  c.wr(19, 16);
+  c.code(0, {nop(), enc::ri16(i_stqa, 1, kData / 4), nop(), enc::rr(i_wrch, 2, 21), stop()});
+  c.go();
+  c.drain();
+  EXPECT_EQ(c.peek(0x100, 4), be32({0x1234}));
+}
+
+TEST(ChannelOrdering, DmaDoesNotOvertakeTheLoadJustAheadOfIt) {
+  Clock c;
+  c.spe().gpr[2] = splat32(mfc::kGet);
+  c.poke(0x100, be32({7, 7, 7, 7}));
+  c.wr(16, kData);
+  c.wr(18, 0x100);
+  c.wr(19, 16);
+  c.code(0, {nop(), load(), nop(), enc::rr(i_wrch, 2, 21), stop()});
+  c.go();
+  c.drain();
+  EXPECT_EQ(c.spe().gpr[5], Vec128{});
+}

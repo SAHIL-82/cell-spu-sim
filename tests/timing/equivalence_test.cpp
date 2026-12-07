@@ -198,3 +198,61 @@ TEST(Equivalence, SingleStepStopsAfterEachInstruction) {
   c.go();
   EXPECT_EQ(c.spe().instructions, 2u);
 }
+
+// SPU_RunCntl = 0 takes effect once the pipes have drained; until then the SPU
+// reads as running and SPU_NPC cannot be written.
+TEST(HostControl, StopCompletesAfterTheDrainAndNpcThenSticks) {
+  Clock c;
+  c.code(0, std::vector<std::uint32_t>(64, enc::ri10(i_ai, 5, 5, 1)));
+  c.code(0x400, {enc::ri16(i_il, 9, 3), stop()});
+  c.m.start(0);
+  c.steps(25);
+  ASSERT_FALSE(c.m.pipeline(0).inflight.empty());
+  c.ps_w(0x401C, 0);
+  EXPECT_EQ(c.ps(0x4024) & 1u, 1u);
+  c.resume();
+  EXPECT_EQ(c.spe().pc, 4 * c.spe().instructions);
+  c.ps_w(0x4034, 0x400);
+  c.ps_w(0x401C, 1);
+  c.resume();
+  EXPECT_EQ(c.spe().gpr[9], splat32(3));
+}
+
+TEST(HostControl, NewNpcIsUsedAfterStoppingABlockedSpu) {
+  Clock c;
+  c.code(0, {nop(), enc::rr(i_rdch, 5, 29)});
+  c.code(0x400, {enc::ri16(i_il, 9, 3), stop()});
+  c.m.start(0);
+  c.steps(40);
+  c.ps_w(0x401C, 0);
+  c.steps(1);  // the stop completes on the clock
+  EXPECT_EQ(c.ps(0x4024) & 1u, 0u);
+  c.ps_w(0x4034, 0x400);
+  c.ps_w(0x401C, 1);
+  c.resume();
+  EXPECT_EQ(c.spe().gpr[9], splat32(3));
+}
+
+TEST(HostControl, ClearingSingleStepInFlightDoesNotHang) {
+  Clock c;
+  c.code(0, {enc::ri16(i_il, 5, 1), lnop(), enc::ri16(i_il, 6, 2), stop()});
+  c.spe().control.priv_cntl = 1;
+  c.m.start(0);
+  c.steps(17);
+  ASSERT_FALSE(c.m.pipeline(0).inflight.empty());
+  c.spe().control.priv_cntl = 0;
+  c.resume(200);
+  EXPECT_EQ(c.spe().gpr[6], splat32(2));
+}
+
+TEST(HostControl, LoweringTheLimitRegisterWhileRunningDoesNotLivelock) {
+  Clock c;
+  c.code(0, {nop(), enc::ri16(i_bra, 0, 0x30000 / 4)});
+  c.code(0x10000, {enc::ri16(i_il, 9, 3), stop()});
+  c.m.start(0);
+  c.steps(17);  // the branch has issued; its flush has not resolved
+  ASSERT_TRUE(c.m.pipeline(0).flush.active);
+  c.spe().ls.set_lslr(0x1FFFF);
+  c.resume(200);
+  EXPECT_EQ(c.spe().gpr[9], splat32(3));
+}

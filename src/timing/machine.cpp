@@ -15,8 +15,17 @@ ElfError Machine::load_elf(unsigned spe_index, std::span<const std::uint8_t> ima
   const ElfError error =
       spu::load_elf(image, spe, &events_, static_cast<std::uint8_t>(spe_index));
   // A new program: nothing fetched or in flight survives.
-  if (error == ElfError::Ok) pipelines_[spe_index] = {};
+  if (error == ElfError::Ok) release_pipeline(spe_index);
   return error;
+}
+
+// Drops the pipeline's contents. A stop still waiting for it takes effect.
+void Machine::release_pipeline(unsigned spe_index) {
+  SPEState& spe = spes_[spe_index];
+  if (spe.stop_requested) spe.status &= ~status::kRunning;
+  spe.stop_requested = false;
+  spe.pipeline_active = false;
+  pipelines_[spe_index] = {};
 }
 
 void Machine::start(unsigned spe_index) {
@@ -26,7 +35,7 @@ void Machine::start(unsigned spe_index) {
 StepResult Machine::step_insn(unsigned spe_index) {
   PipelineState& pipeline = pipelines_.at(spe_index);
   if (!pipeline.inflight.empty()) return StepResult::NotRunning;
-  pipeline = {};  // the clocked front end starts over after functional steps
+  release_pipeline(spe_index);  // the clocked front end starts over after functional steps
   const auto id = static_cast<std::uint8_t>(spe_index);
   ChannelUnit channels(&events_, id);
   return spu::step_insn(spes_.at(spe_index), {&events_, id, &channels, profile_});
@@ -42,7 +51,7 @@ void Machine::step_cycle() {
   for (unsigned i = 0; i < spe_count(); ++i)
     if (spes_[i].isolation == IsolationPhase::Loading ||
         spes_[i].isolation == IsolationPhase::Exiting)
-      pipelines_[i] = {};
+      release_pipeline(i);
   for (unsigned i = 0; i < spe_count(); ++i) isolation_step(view, i);
   const std::uint32_t period = config_.decrementer_period;
   if (period != 0 && cycle_ % period == period - 1)

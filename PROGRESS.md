@@ -235,7 +235,7 @@ and the single-ported Local Store with its 6- and 4-stage pipelines and 3-level 
 (`exec.hpp`). Reserved channels now behave as retail hardware. `fesd`/`frds` on `celledp` are 9/0
 (`references/PROVENANCE.md` item 4).
 
-Tests: 247, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
+Tests: 253, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
 x86-64.
 
 ### Verified (hand-computed cycle counts)
@@ -250,6 +250,10 @@ x86-64.
 - `step_insn` and `step_cycle` give identical state and identical register, memory, FPSCR and
   instruction traces on a looping kernel (both profiles) and 40 random 600-instruction programs.
 
+Review fixes: `wrch` waits for older loads and stores to reach the array (a DMA could overtake
+them); a host stop request on a clocked SPU completes after the pipeline drains; clearing
+single-step in flight no longer hangs; lowering `SPU_LSLR` while running no longer livelocks.
+
 ### Timing rules worth knowing
 
 - Every result is written 8 cycles after issue on Cell (10 on `celledp`), so commit is in program
@@ -260,6 +264,8 @@ x86-64.
 
 ### Assumed behaviour
 
+- `wrch` is held (`Sync` stall) until older loads and stores reach the LS array stage.
+- `SPU_RunCntl` stop leaves `SPU_Status[R]` set, and `SPU_NPC` unwritable, until the drain ends.
 - Branches resolve at age 4; wrong-path instructions are not issued (they take no LS cycles).
 - Loads sample and stores write at the 4th LS stage; DMA data moves in the cycle it wins the port.
 - A channel retry costs the same as a mispredict (20 cycles from first access to reissue).

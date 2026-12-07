@@ -18,10 +18,18 @@ void pipeline_cycle(PipelineState& p, SPEState& spe, const MfcLsAccess& dma,
   // Read after commit: a stop that retires now ends issue in this cycle.
   const bool running = (spe.status & status::kRunning) != 0 &&
                        spe.isolation != IsolationPhase::Loading &&
-                       spe.isolation != IsolationPhase::Exiting;
+                       spe.isolation != IsolationPhase::Exiting && !spe.stop_requested;
   if (!running) {
     // Instructions already issued drain; the front end starts over next time.
-    if (p.inflight.empty() && p.front_valid) {
+    if (p.inflight.empty() && (p.front_valid || spe.stop_requested)) {
+      if (spe.stop_requested) {
+        const std::uint32_t old = spe.status;
+        spe.status &= ~status::kRunning;
+        if (spe.status != old)
+          e.emit(Component::Mmio, EventKind::StatusChange, {old, spe.status, 0, 0});
+        spe.stop_requested = false;
+      }
+      spe.pipeline_active = false;
       p.front_valid = false;
       p.halting = false;
       p.prefetch_boost = false;
@@ -34,6 +42,7 @@ void pipeline_cycle(PipelineState& p, SPEState& spe, const MfcLsAccess& dma,
   }
   if (!p.front_valid) {
     p.front_valid = true;
+    spe.pipeline_active = true;
     p.channel_issued = {};
     e.flush_to(spe.pc & spe.ls.lslr() & ~3u, FlushReason::Start);
   }

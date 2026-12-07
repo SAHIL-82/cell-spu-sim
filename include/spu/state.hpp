@@ -239,6 +239,10 @@ struct SPEState {
   ControlState control;
   IsolationPhase isolation = IsolationPhase::Normal;
   std::uint64_t instructions = 0;  // instructions completed; the trace sequence number
+  // Set while a clocked pipeline holds this SPU. A stop request then waits in
+  // stop_requested until the pipeline has drained, and SPU_Status stays running.
+  bool pipeline_active = false;
+  bool stop_requested = false;
 
   friend bool operator==(const SPEState&, const SPEState&) = default;
 };

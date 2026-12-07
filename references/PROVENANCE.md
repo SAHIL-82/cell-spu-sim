@@ -13,13 +13,11 @@ numbers only. binutils and GCC are GPLv3, RPCS3 and Linux are GPLv2.
 | ISA | SPU ISA v1.2 (27 Jan 2007), <https://arcm.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/arch/SPU_ISA_v1.2_27Jan2007_pub.pdf> | `e699698426796c3e` |
 | CBEA | CBEA v1.02 (11 Oct 2007), <https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf> | `01650b0822955b83` |
 | PH | Cell BE / PowerXCell 8i Programming Handbook v1.11, <https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CellBE_PXCell_Handbook_v1.11_12May08_pub.pdf> | `1c766d3a75fb75bb` |
-
 | RP2 | RPCS3 `rpcs3/Emu/Cell/SPUInterpreter.cpp` (`stopd` signal 0x3FFF; RRR field cross-check) | `22cd02d67cdb`; `dc90cefd6d6101cb` |
 | BU2 | binutils `opcodes/spu-dis.c` (disassembly syntax) | `cdf65c83b377`; `277b8618061fa0d5` |
 | EL | binutils `include/elf/{common.h,spu.h}` (`EM_SPU` = 23, `PF_OVERLAY` = 1 << 27) | files `50604a5f380e8deb`, `3d19c59de572eac2` |
 | FPU | Mueller et al., "The Vector Floating-Point Unit in a Synergistic Processor Element of a CELL Processor", ARITH-17 (2005), <https://www.acsel-lab.com/arithmetic/arith17/papers/ARITH17_Mueller.pdf> | `8b30c2b0ec1e5a8f` |
 | LX2 | Linux `arch/powerpc/platforms/cell/spufs/hw_ops.c` (`SPU_RUNCNTL_ISOLATE` use) | `292ac9b693fa`; `53f74ce210b7333e` |
-
 | GCC | GCC `gcc/config/spu/spu.md`, branch `releases/gcc-9` (the SPU port was removed in GCC 10), <https://github.com/gcc-mirror/gcc> | file `172ce602aac4f3e0` |
 
 CBEA chapters 7, 8, 9, 11, 16 and PH 5, 6.2, 17, 19 were the source for Phase 4 behaviour.

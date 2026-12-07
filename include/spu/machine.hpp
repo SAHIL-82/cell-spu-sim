@@ -88,6 +88,7 @@ class Machine {
         ram_(config.system.main_storage_bytes),
         config_(config.system) {}
 
+  void release_pipeline(unsigned spe_index);
   System system() { return {spes_, ram_, &events_, config_, authenticator_}; }
   void check_index(unsigned spe_index) const { static_cast<void>(spes_.at(spe_index)); }
 

@@ -43,6 +43,7 @@ struct Engine {
                     std::uint64_t tag);
   void advance_ls();
   void advance_fetches();
+  void reset_stream();
   void flush_to(std::uint32_t target, FlushReason reason);
   void want_prefetch();
   bool fetch_word(std::uint32_t pc, std::uint32_t& word);

@@ -38,8 +38,11 @@ void Engine::advance_pipes() {
   while (!p.inflight.empty() && p.inflight.at(0).age >= p.inflight.at(0).commit_age) {
     const InflightInsn in = p.inflight.at(0);
     p.inflight.erase(0);
-    if (retire(spe, in.insn, in.result, in.id, options) == StepResult::Stopped) p.halting = false;
+    retire(spe, in.insn, in.result, in.id, options);
   }
+  // Whatever was holding issue for a stop has now retired. (Single-step may
+  // have been switched off in flight, in which case it did not stop.)
+  if (p.inflight.empty()) p.halting = false;
   if (p.flush.active && ++p.flush.age >= timing::kResolveAge) {
     const PendingFlush f = p.flush;
     p.flush = {};
@@ -188,6 +191,19 @@ void Engine::issue() {
         return;
       } else {
         hinted = true;
+      }
+    }
+
+    // --- Channel writes follow older loads and stores ---
+    // A write can start the MFC or tell the PPE that data is ready, so it waits
+    // until every earlier access has reached the array (assumed).
+    if (r.channel_op == ChannelOp::Write) {
+      for (std::size_t i = 0; i < p.inflight.size(); ++i) {
+        const InflightInsn& in = p.inflight.at(i);
+        if (in.result.mem != MemOp::None && in.age + 1u < timing::kLsArrayStage) {
+          stall({StallReason::Sync, r.channel}, id, pipe);
+          return;
+        }
       }
     }
 
