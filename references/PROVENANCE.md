@@ -87,9 +87,9 @@ BU names the 4:10 field `C` and the 25:31 field `T`.
 ## Channel, MFC and isolation differences (Phase 4)
 
 8. **Reserved channels.** ISA, CBEA and the PDF: `rdch`/`wrch` stop the SPU. PH 17.1.3: Cell/B.E.
-   and PowerXCell 8i do not (reads give 0, writes are dropped). Decided in Phase 5: follow PH for
-   the reserved channels (5, 6, 10, above 30), with a warning event. PH says the same of a valid
-   channel used in the wrong direction; that case still stops, as the ISA says.
+   and PowerXCell 8i do not (reads give 0, writes are dropped). Decided in Phase 5: follow PH, for
+   reserved channels (5, 6, 10, above 30) and for valid channels used in the wrong direction, with a
+   warning event. `SPU_Status` invalid-channel is therefore never set by the SPE's channels.
 9. **`SPU_RunCntl`.** CBEA 8.5.1: `10` is isolation *exit*, `11` isolation *load*. The PDF calls 2
    "Isolate". Linux's `SPU_RUNCNTL_ISOLATE` = 2 is a bit it ORs with RUNNABLE (LX2). CBEA is
    implemented.

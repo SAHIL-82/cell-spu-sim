@@ -46,8 +46,9 @@ Do not reopen these without the user's agreement.
   a pipeline flush.
 - **PowerXCell 8i `dfma`:** 9 cycles, 0 issue stall (corrects handbook Table B-1).
 - **PowerXCell 8i `fesd`, `frds`:** 9 cycles, 0 issue stall (GCC `spu.md` `celledp` reservation;
-  corrects handbook Table B-1). **`fscrrd`:** 13 cycles, 6 stall, as printed (GCC has no pattern).
-- **Reserved channels (5, 6, 10, >30):** read 0, writes dropped, warning event, as retail hardware.
+  corrects handbook Table B-1; approved by the user). **`fscrrd`:** 13 cycles, 6 stall, as printed (GCC has no pattern).
+- **Illegal channel accesses** (reserved 5, 6, 10, >30, or wrong direction): read 0, writes
+  dropped, warning event, as retail hardware. No halt.
 
 ## SPU conventions
 

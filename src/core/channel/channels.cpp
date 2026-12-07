@@ -1,8 +1,8 @@
 // Channel reads, writes and counts (spec: CBEA v1.02 chapter 9; ref:
-// channels.tsv). Reserved channels behave as on retail Cell processors
-// (Handbook 17.1.3): count and read give 0, writes are dropped, and a warning
-// event is emitted instead of the ISA's invalid-channel stop. rdch or wrch of a
-// valid channel in the wrong direction still stops the SPU (ISA).
+// channels.tsv). Illegal accesses behave as on retail Cell processors (Handbook
+// 17.1.3), not as in the ISA, which stops the SPU: rdch of a reserved or
+// write-only channel gives 0, wrch to a reserved or read-only channel is
+// dropped, and each emits a warning event. Neither blocks.
 #include "spu/channels.hpp"
 
 #include "../unit.hpp"
@@ -25,6 +25,14 @@ constexpr bool is_reserved(unsigned channel) {
 
 }  // namespace
 
+void ChannelUnit::warn_illegal(unsigned channel, std::uint32_t value, bool write) const {
+  const WarningCode code =
+      is_reserved(channel) ? WarningCode::ReservedChannel : WarningCode::WrongChannelDirection;
+  detail::Tracer{events_, spe_}(
+      Component::Channel, EventKind::Warning,
+      {static_cast<std::uint64_t>(code), channel, value, write ? 1u : 0u});
+}
+
 std::uint32_t ChannelUnit::count(const SPEState& spe, unsigned channel) const {
   switch (channel) {
     case kRdEventStat: return spe.events.count;
@@ -44,13 +52,6 @@ std::uint32_t ChannelUnit::count(const SPEState& spe, unsigned channel) const {
 }
 
 ChannelStatus ChannelUnit::read(SPEState& spe, unsigned channel, std::uint32_t& value) {
-  if (is_reserved(channel)) {
-    value = 0;
-    detail::Tracer{events_, spe_}(
-        Component::Channel, EventKind::Warning,
-        {static_cast<std::uint64_t>(WarningCode::ReservedChannel), channel, 0, 0});
-    return ChannelStatus::Ok;
-  }
   const auto take = [&](auto& fifo) {
     if (fifo.empty()) return ChannelStatus::Blocked;
     value = fifo.pop();
@@ -76,18 +77,16 @@ ChannelStatus ChannelUnit::read(SPEState& spe, unsigned channel, std::uint32_t& 
     case kRdListStallStat: return take(spe.mfc.list_stall_status);
     case kRdAtomicStat: return take(spe.mfc.atomic_status);
     case kRdInMbox: return take(spe.channels.in_mbox);
-    default: return ChannelStatus::Invalid;
+    default:
+      value = 0;
+      warn_illegal(channel, 0, false);
+      return ChannelStatus::Ok;
   }
 }
 
 ChannelStatus ChannelUnit::write(SPEState& spe, unsigned channel, std::uint32_t value) {
   const detail::Tracer trace{events_, spe_};
   MfcState& mfc = spe.mfc;
-  if (is_reserved(channel)) {
-    trace(Component::Channel, EventKind::Warning,
-          {static_cast<std::uint64_t>(WarningCode::ReservedChannel), channel, value, 1});
-    return ChannelStatus::Ok;
-  }
   switch (channel) {
     case kWrEventMask: detail::write_event_mask(spe, value); break;
     case kWrEventAck: detail::write_event_ack(spe, value & event::kAll, trace); break;
@@ -121,7 +120,7 @@ ChannelStatus ChannelUnit::write(SPEState& spe, unsigned channel, std::uint32_t 
     case kWrOutIntrMbox:  // also the PPE interrupt; there is no PPE to deliver it to
       if (!spe.channels.out_intr_mbox.push(value)) return ChannelStatus::Blocked;
       break;
-    default: return ChannelStatus::Invalid;
+    default: warn_illegal(channel, value, true); break;
   }
   return ChannelStatus::Ok;
 }

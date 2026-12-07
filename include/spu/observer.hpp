@@ -76,7 +76,9 @@ enum class WarningCode : std::uint8_t {
   BadTagUpdate,       // reserved MFC_WrTagUpdate condition; detail = value
   // rdch or wrch of a reserved channel. args = {code, channel, value written,
   // 1 for a write}
-  ReservedChannel
+  ReservedChannel,
+  // rdch of a write-only channel, or wrch to a read-only one. Same args.
+  WrongChannelDirection
 };
 
 enum class StallReason : std::uint8_t {

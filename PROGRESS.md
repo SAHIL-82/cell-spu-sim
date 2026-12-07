@@ -7,7 +7,7 @@
 | 2 Decoder and integer semantics | **done** (2026-12-07) |
 | 3 Soft-float | **done** (2026-12-07) |
 | 4 Channels, MFC, isolation | **done** (2026-12-07) |
-| 5 SPU timing | **done** (2026-12-07), awaiting review |
+| 5 SPU timing | **done** (2026-12-07), reviewed |
 | 6 Multi-SPE, EIB, MIC | not started |
 | 7 CLI and end-to-end | not started |
 
@@ -232,10 +232,10 @@ forwarding, in-order commit at the register-file stage, the Cell DP freeze, the 
 one-entry branch target buffer with `hbr`/`hbra`/`hbrr`/`hbrp`, `sync`/`dsync`, the channel retry,
 and the single-ported Local Store with its 6- and 4-stage pipelines and 3-level priority. Core's
 `step_insn` is now a composition of functions the timing layer calls at their own cycles
-(`exec.hpp`). Reserved channels now behave as retail hardware. `fesd`/`frds` on `celledp` are 9/0
+(`exec.hpp`). Reserved and wrong-direction channel accesses now behave as retail hardware. `fesd`/`frds` on `celledp` are 9/0
 (`references/PROVENANCE.md` item 4).
 
-Tests: 253, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
+Tests: 254, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
 x86-64.
 
 ### Verified (hand-computed cycle counts)
@@ -253,6 +253,8 @@ x86-64.
 Review fixes: `wrch` waits for older loads and stores to reach the array (a DMA could overtake
 them); a host stop request on a clocked SPU completes after the pipeline drains; clearing
 single-step in flight no longer hangs; lowering `SPU_LSLR` while running no longer livelocks.
+
+All reference tables were regenerated from the pinned sources and are byte-identical.
 
 ### Timing rules worth knowing
 

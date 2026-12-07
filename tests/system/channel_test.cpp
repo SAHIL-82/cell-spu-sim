@@ -10,6 +10,8 @@ using namespace spu;
 using namespace spu::test;
 using enum spu::Opcode;
 
+// Every channel accepts both accesses; the illegal ones (reserved, or against
+// the table's direction) read zero or are dropped, with a warning.
 TEST(ChannelMap, DirectionsAndReservedChannelsFollowTheTable) {
   std::set<unsigned> readable, writable;
   for (const Row& r : read_tsv("channels.tsv")) {
@@ -18,14 +20,30 @@ TEST(ChannelMap, DirectionsAndReservedChannelsFollowTheTable) {
   }
   EXPECT_EQ(readable.size() + writable.size(), 28u);
   for (unsigned ch = 0; ch < 128; ++ch) {
-    SPEState spe;
-    ChannelUnit u;
-    std::uint32_t v = 0;
-    const bool reserved = ch == 5 || ch == 6 || ch == 10 || ch > 30;
-    EXPECT_EQ(u.read(spe, ch, v) != ChannelStatus::Invalid, readable.contains(ch) || reserved)
-        << ch;
-    EXPECT_EQ(u.write(spe, ch, 0) != ChannelStatus::Invalid, writable.contains(ch) || reserved)
-        << ch;
+    for (const bool write : {false, true}) {
+      SPEState spe;
+      CycleEventStream stream;
+      EventRecorder log;
+      stream.add_observer(log);
+      ChannelUnit u(&stream);
+      std::uint32_t v = 0xDEADBEEF;
+      const bool legal = write ? writable.contains(ch) : readable.contains(ch);
+      const ChannelStatus status = write ? u.write(spe, ch, 5) : u.read(spe, ch, v);
+      EXPECT_NE(status, ChannelStatus::Invalid) << ch;
+      std::size_t warnings = 0;
+      for (const CycleEvent& e : log.events) {
+        const bool illegal_access =
+            e.kind == EventKind::Warning &&
+            (e.args[0] == static_cast<std::uint64_t>(WarningCode::ReservedChannel) ||
+             e.args[0] == static_cast<std::uint64_t>(WarningCode::WrongChannelDirection));
+        warnings += illegal_access;
+      }
+      EXPECT_EQ(warnings, legal ? 0u : 1u) << ch << " write " << write;
+      if (legal) continue;
+      EXPECT_EQ(status, ChannelStatus::Ok) << ch;
+      EXPECT_EQ(spe, SPEState{}) << ch;
+      if (!write) EXPECT_EQ(v, 0u) << ch;
+    }
   }
 }
 
@@ -76,14 +94,23 @@ TEST(ChannelInstructions, ReservedChannelsReadZeroDropWritesAndWarn) {
   }
 }
 
-TEST(ChannelInstructions, WrongDirectionStopsAndRchcntDoesNot) {
-  for (const std::uint32_t word : {enc::rr(i_wrch, 1, 29), enc::rr(i_rdch, 1, 28)}) {
+// Handbook 17.1.3: retail processors do not stop on a wrong-direction access.
+TEST(ChannelInstructions, WrongDirectionReadsZeroDropsWritesAndWarns) {
+  for (const bool write : {false, true}) {
     Rig r;
-    put_word(r.spe(), 0, word);
+    r.spe().gpr[1] = splat32(7);
+    // rdch of the write-only outbound mailbox, wrch to the read-only inbound one.
+    put_word(r.spe(), 0, write ? enc::rr(i_wrch, 1, 29) : enc::rr(i_rdch, 1, 28));
     r.m.start(0);
-    EXPECT_EQ(r.m.step_insn(0), StepResult::Stopped);
-    EXPECT_EQ(r.spe().status, 0x40u);
+    EXPECT_EQ(r.m.step_insn(0), StepResult::Ok);
+    EXPECT_EQ(r.spe().status, 1u);
+    EXPECT_EQ(r.spe().gpr[1], write ? splat32(7) : Vec128{});
+    EXPECT_EQ(r.cnt(29), 0u);
+    EXPECT_EQ(r.count_events(EventKind::Warning), 1u);
   }
+}
+
+TEST(ChannelInstructions, RchcntOfAReservedChannelIsZero) {
   Rig r;
   r.spe().gpr[1] = splat32(7);
   put_word(r.spe(), 0, enc::rr(i_rchcnt, 1, 6));

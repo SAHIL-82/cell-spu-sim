@@ -17,6 +17,8 @@ class ChannelUnit final : public ChannelInterface {
   ChannelStatus write(SPEState& spe, unsigned channel, std::uint32_t value) override;
 
  private:
+  void warn_illegal(unsigned channel, std::uint32_t value, bool write) const;
+
   CycleEventStream* events_;
   std::uint8_t spe_;
 };
