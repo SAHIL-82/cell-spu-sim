@@ -1,0 +1,224 @@
+# Architecture
+
+Status: approved; Phase 0 complete (see `PROGRESS.md`).
+
+## 1. Targets and layout
+
+```
+include/spu/          public API: types.hpp state.hpp machine.hpp observer.hpp
+src/core/             spu_core    (Layer 1)
+  vec128, local_store, spe_state, elf_loader
+  isa/                insn table, decoder, disassembler, encoder
+  exec/               integer, loadstore, permute, branch, control, float
+  softfloat/          f32_ext, estimate (frest/frsqest/fi), convert, f64, fpscr
+  channel/            channels, events, decrementer, mailboxes, mmio, isolation
+  mfc/                command queues, ordering, lists, atomics
+src/timing/           spu_timing  (Layer 2)
+  clock, ilb, hbr, issue, scoreboard, forwarding, pipes, ls_arbiter, ls_pipe,
+  mfc_engine, eib, mic
+src/trace/            spu_trace: event bus, snapshot, jsonl and binary exporters
+src/cli/              spu_cli
+tests/                one directory per module, plus tests/e2e
+references/           verified tables and provenance
+```
+
+Dependencies: `spu_cli` → `spu_trace` → `spu_timing` → `spu_core`. The event and observer *types*
+are headers in `include/spu/` so that core can emit without linking `spu_trace`.
+
+## 2. Core data structures
+
+```cpp
+struct Vec128 { alignas(16) std::array<uint8_t,16> b; };  // b[0] = most significant
+                // u8(i) u16(i) u32(i) u64(i) / set_*: big-endian lanes on any host
+
+struct SPEState {
+  std::array<Vec128,128> gpr;
+  LocalStore ls;                 // 256 KB bytes, LSLR-masked
+  uint32_t pc, srr0, lslr, status, npc;
+  Fpscr fpscr;                   // 128 bits with reserved-bit mask
+  bool interrupts_enabled;
+  ChannelFile channels;          // 31 channels, counts, mailboxes, signals
+  EventState events; Decrementer dec;
+  MfcState mfc;                  // 16-entry SPU queue, 8-entry proxy queue, staged params
+  Reservation resv;              // line EA, valid, 128-byte data
+  IsolationState iso;
+};
+```
+
+`SPEState` is self-contained (no globals). A `Machine` owns 1–8 of them, main storage, and a profile.
+
+**Instruction table.** One `constexpr` array of
+`{mnemonic, format, opcode, pipe, unit, latency[profile], reads, writes, handler}`, expanded at
+init into `std::array<uint16_t, 2048>` indexed by `insn >> 21`. A k-bit opcode fills 2^(11−k)
+slots. Overlapping slots are a startup error and a test failure.
+
+## 3. Layer 1 / Layer 2 contract
+
+An instruction is split into steps so that timing decides *when* each happens while core alone
+decides *what* happens:
+
+| Step | Core provides | Functional mode | Timing mode |
+|---|---|---|---|
+| decode | `DecodedInsn` | immediately | on entering issue |
+| read operands | register list | immediately | register file or forwarding port |
+| execute | pure `ExecResult(insn, operands)` | immediately | first stage of the unit |
+| memory / channel | explicit `MemOp` / `ChannelOp` | immediately | when it wins the LS arbiter / reaches the channel stage |
+| commit | `commit(result)` | immediately | writeback stage |
+
+In timing mode the result rides in the stage latches and cannot be read or forwarded before its
+unit's final stage. We do not model gate-level partial results inside FP or fixed-point units: that
+data is not public.
+
+Loads sample Local Store and stores modify it at their array stage, not at issue, so DMA
+interleaving is visible and correct. Instructions younger than a taken or mispredicted branch are
+flushed before commit.
+
+A differential test runs every program in both modes and requires identical architectural traces
+(except where results legitimately depend on time: decrementer, channel counts, DMA races).
+
+## 4. Timing engine
+
+### 4.1 Clock order
+
+`Machine::step_cycle()` runs fixed phases. Components read the previous cycle's latches and write
+the next ones, so SPE index order cannot leak into results.
+
+1. EIB (even SPU cycles only) and MIC
+2. MFC engines
+3. Decrementers, events, MMIO writes from the host
+4. For each SPE: LS arbitration → LS pipeline → execution pipes (writeback first) → issue → fetch
+5. Reservation snoop resolution, in bus-grant order
+6. Latch swap, snapshot
+
+### 4.2 Front end and issue
+
+- ILB: 16-instruction issue buffer, 64-instruction inline prefetch, 32-instruction SMBTB.
+- HBR is a state machine: `Idle → Pending(trigger, target) → Fetching → Ready`, covering the six
+  rules. Static not-taken; 18-cycle mispredict penalty, which tests must show *emerging* from flush
+  plus refill stages.
+- Issue works on doubleword pairs. Stall reasons are an enum: `RawHazard`, `WawHazard`,
+  `PipeConflict`, `DpFreeze`, `LsBusy`, `ChannelBlocked`, `IlbEmpty`, `HintStall`, `Sync`,
+  `BranchFlush`.
+
+### 4.3 Units
+
+| Unit | Pipe | Latency | Source |
+|---|---|---|---|
+| simple fixed | even | 2 | ref |
+| word shift/rotate, byte ops | even | 4 | ref |
+| FP6 (SP add/mul/fma) | even | 6 | ref |
+| FP7 (`fi`, conversions, 16-bit multiply, `fscrwr`) | even | 7 | ref |
+| FPD `cell` | even | 13, both pipes frozen T+1..T+6 | ref |
+| FPD `celledp` | even | 9, fully pipelined (exceptions: see below) | ref |
+| permute, quadword shift, estimates | odd | 4 | ref |
+| load / store | odd | 6 | ref |
+| channel, SPR | odd | 6 | ref |
+| branch hint | odd | 15 | ref |
+
+Per-instruction values are in `references/opcodes.tsv`. Open before Phase 5: the handbook lists
+`dfma`, `fesd`, `frds`, `fscrrd` as 13 cycles / 6 stall on PowerXCell 8i
+(`references/PROVENANCE.md`). The handbook also retries a channel instruction issued within 5 cycles
+of another to the same channel; the issue logic must model that flush.
+
+### 4.4 Local Store
+
+One new access per cycle, priority DMA (128 B) > load/store (16 B) > instruction fetch (128 B).
+Reads advance through `memdec, bank_dist, wordline, sense_amp, read_latch, writeback`; writes take
+4 stages (`wacc`/`wtb`; the split between them is assumed). Each access records its activated
+sub-arrays (4 or 16 of 128). Losers emit a stall event naming the winner.
+
+## 5. MFC and interconnect
+
+The MFC is one state machine per command:
+`Queued → DependencyWait → Unroll (≤128 B bus requests) → BusRequest → InTransit → LsAccess → Complete`,
+with `ListFetch`, `StallNotify` and atomic states. It talks to a `Transport` interface. Phase 4
+supplies a minimal transport that moves one packet per step; Phase 6 replaces it with the EIB.
+
+EIB: 4 rings (2 CW, 2 CCW), 12 elements, 1 EIB cycle per 2 SPU cycles. A 128-byte packet is 8 beats
+of 16 bytes. Paths of at most 6 hops; at most 3 non-overlapping flows per ring; 8 B per SPU cycle
+per ramp in each direction; MIC has arbitration priority. The 204.8 GB/s ceiling is modeled as one
+128-byte command grant per EIB cycle (assumed mechanism). Element order: `references/eib_ring.tsv`.
+MIC: one 128-byte transfer per 16 SPU cycles (25.6 GB/s).
+
+The ~80-cycle on-chip and 500–1,000 cycle DRAM latencies are only published as totals. They are
+modeled as observable queues with configurable phases (command, snoop, grant, DRAM access); the
+breakdown is `assumed`.
+
+## 6. Observability
+
+```cpp
+struct CycleEvent {          // fixed-size POD
+  uint64_t cycle;
+  uint8_t  spe;              // 0xFF = machine-wide
+  Component comp;            // Fetch Ilb Hbr Issue RegFile Forward Pipe Branch Ls Channel
+                             // Event Dec Mfc Eib Mic Mmio Iso Diag
+  EventKind kind;
+  uint16_t flags;
+  uint32_t pc, insn;
+  uint64_t seq;              // dynamic instruction or DMA id
+  std::array<uint64_t,4> args;   // meaning fixed per kind; documented in observer.hpp
+};
+
+class CycleObserver { virtual void on_event(const CycleEvent&) = 0; /* begin/end cycle */ };
+```
+
+Event kinds include: `FetchRequest/Beat`, `HintState`, `Issue`, `Stall(reason)`, `RegRead`,
+`Bypass(port, producer)`, `StageEnter`, `RegWrite(old, new)`, `Flush`, `LsGrant`, `LsDeny`,
+`LsStage`, `ChannelRead/Write/Block`, `EventRaise/Ack`, `DecTick`, `DmaState`, `EibGrant`, `EibHop`,
+`ReservationSet/Lost`, `StatusChange`, `Warning`.
+
+`CycleSnapshot` is a read-only copy of all latches, queues, rings and arbiters at the end of cycle T.
+
+Public control API: `step_cycle()`, `step_insn(spe)`, `run(limit)`, `snapshot()`,
+`add_observer()`.
+
+**JSONL**, one object per event, schema version in the first line:
+
+```json
+{"c":1042,"spe":0,"comp":"ls","kind":"deny","pc":"0x00120","seq":311,"winner":"dma","loser":"load"}
+```
+
+The **binary** format is a versioned header plus fixed-size little-endian records.
+`trace-rpcs3-diff` compares per-instruction `PC, RT, value` records; the exact RPCS3 log format will
+be taken from its source.
+
+## 7. Verification
+
+- Tables: every opcode round-trips encode → decode → disassemble; encodings are checked against
+  vectors derived independently from the reference sources.
+- Soft-float: directed boundary tests and seeded fuzzing against a separate exact-integer model in
+  `tests/`. Host IEEE results are used only as a *test* oracle for F64 cases where they apply.
+- Timing: hand-computed cycle tables for small kernels.
+- Limits: no Cell hardware or `spu_timing` output is available here, so cycle accuracy is verified
+  against the documented rules, not against silicon.
+
+## 8. Roadmap
+
+Each phase ends with passing tests (normal and sanitizer builds), updated `PROGRESS.md`, a
+conventional commit and a push.
+
+| Phase | Delivers | Exit criteria |
+|---|---|---|
+| 0 | CMake scaffold, GoogleTest, `references/` (opcodes, RRR fields, `frest`/`frsqest` LUTs, FPSCR map, latencies, MMIO, ring order) | builds clean; every table has source URL, revision and cross-check result |
+| 1 | `SPEState`, `Vec128`, Local Store, SPU ELF loader, event stream | endian and loader tests, including malformed ELFs |
+| 2 | instruction table, decoder, disassembler, non-FP handlers | all opcodes decode; per-instruction tests |
+| 3 | soft-float, FPSCR, conversions, profile gating | boundary and fuzz tests |
+| 4 | channels, events, decrementer, MMIO, MFC, isolation | blocking, ordering, list, atomic and erasure tests |
+| 5 | issue, forwarding, units, ILB/HBR, LS pipeline and arbiter | cycle-exact pipeline tests; mode-differential test |
+| 6 | multi-SPE clock, EIB, MIC | bandwidth ceilings, contention, repeat-run identical traces |
+| 7 | CLI inspector, exporters, timing report, microbenchmarks | SGEMM/dot-product, hinted loop, lock-line mutex pass end to end |
+
+## 9. Open items and known limits
+
+- **Instruction count.** 199, not the spec's 204: five of those are binutils names that reuse
+  other opcodes. Aliases and `D`/`E`/`C`/`P` modifier forms are separate tables.
+- **Estimate tables** have a single source (RPCS3); they pass behavioural tests against the ISA bound.
+- **Isolation loading.** The hardware root key and decryption format are unavailable. We model the
+  state machine, access blocking and erasure, with a pluggable authenticator.
+- **Undocumented behaviour** (the early-silicon `hbr` bug, `cflts`/`cfltu` outside the probed range,
+  MFC internal timing) is not guessed: it is warned, or marked `assumed`.
+- **Address translation.** The MFC MMU/TLB is not in the checklist; effective addresses are treated
+  as flat (main storage plus aliased Local Stores).
+- **MMIO.** Problem-state and privileged-2 registers are separate address areas.
+- **Test programs.** Without an SPU cross-toolchain, tests are built with our own table-driven
+  encoder and a minimal ELF writer.

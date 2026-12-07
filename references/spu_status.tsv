@@ -1,0 +1,11 @@
+mask	name
+0x001	running
+0x002	stopped_by_stop
+0x004	stopped_by_halt
+0x008	waiting_for_channel
+0x010	single_step
+0x020	invalid_instruction
+0x040	invalid_channel
+0x080	isolated
+0x200	isolated_load_status
+0x400	isolated_exit_status

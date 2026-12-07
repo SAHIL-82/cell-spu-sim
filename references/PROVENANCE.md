@@ -1,0 +1,67 @@
+# Reference table provenance
+
+Retrieved 2026-12-07. No third-party file is stored in this repository; the tables hold names and
+numbers only. binutils and GCC are GPLv3, RPCS3 and Linux are GPLv2.
+
+## Sources
+
+| Id | Source | Revision / SHA-256 (first 16) |
+|---|---|---|
+| BU | binutils `include/opcode/spu-insns.h`, <https://gnu.googlesource.com/binutils-gdb> | head `cdf65c83b377`, file `6c2441bf9bf51a10` |
+| RP | RPCS3 `rpcs3/Emu/Cell/{SPUOpcodes.h,SPUThread.cpp,MFC.h}`, <https://github.com/RPCS3/rpcs3> | `22cd02d67cdb`; `d0e5ebf90617152d`, `dfb3c4e502888d1f` |
+| LX | Linux `arch/powerpc/include/asm/spu.h`, <https://github.com/torvalds/linux> | `292ac9b693fa`, file `335b7c185b145fa0` |
+| ISA | SPU ISA v1.2 (27 Jan 2007), <https://arcm.csc.ncsu.edu/~mueller/cluster/ps3/SDK3.0/docs/arch/SPU_ISA_v1.2_27Jan2007_pub.pdf> | `e699698426796c3e` |
+| CBEA | CBEA v1.02 (11 Oct 2007), <https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf> | `01650b0822955b83` |
+| PH | Cell BE / PowerXCell 8i Programming Handbook v1.11, <https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CellBE_PXCell_Handbook_v1.11_12May08_pub.pdf> | `1c766d3a75fb75bb` |
+
+The `revision` of BU is the repository head at retrieval time; the file hash identifies the content.
+
+## Tables
+
+| File | Sources | Check |
+|---|---|---|
+| `opcodes.tsv` | BU, checked against RP, ISA, PH B-1 | 199/199 agree on format width and opcode (BU, RP, ISA) and pipe (BU, PH) |
+| `modifier_forms.tsv`, `aliases.tsv` | BU, PH | flag bits sit at instruction bits `flag_bits << 14` |
+| `fpscr.tsv` | ISA 9.3 | covers bits 0..127 exactly (tested) |
+| `frest_*_lut.tsv`, `frsqest_*_lut.tsv` | **RP only** | exponent tables match the required exponent; full-mantissa sweeps meet the ISA 1 ulp bound |
+| `channels.tsv` | PH 17-2, CBEA 9-2 | |
+| `events.tsv` | PH 18-2, RP | |
+| `mmio.tsv` | CBEA 8-1 and privileged maps, LX | `SPU_Out_Intr_Mbox` is privileged-2 |
+| `spu_status.tsv` | LX | |
+| `mfc_commands.tsv` | CBEA, RP | all values agree |
+| `eib_ring.tsv` | PH figure 1-1 | |
+
+Regenerate with `tools/extract.py SOURCES_DIR references` and `tools/make_tables.py references`.
+Text was extracted from the PDFs with macOS PDFKit. `opcodes.tsv` columns: `opcode` is right-aligned
+in `opcode_bits`; `opcode11` is left-aligned to 11 bits (the decoder index of its first slot);
+`unit` is BU's class (it says FX2 for the five eDP-only DP compares: use the latency columns);
+`deps` is BU's operand-dependency digits.
+
+RRR register fields (ISA): `RT` = bits 4:10, `RB` = 11:17, `RA` = 18:24, `RC` = 25:31.
+BU names the 4:10 field `C` and the 25:31 field `T`.
+
+## Where the sources differ from `docs/Cell SPU Architecture and Simulation.pdf`
+
+1. **Instruction count.** ISA, RP and PH list 199 instructions, not 204. 204 is BU's distinct names
+   without `lr`; it includes `syscall`, `biht`, `bihf`, `bit`, `bif`, which reuse other opcodes.
+2. **Estimate LUTs.** ISA v1.2 p.215 prints no constants. The only source found is RP: 32 (`frest`)
+   and 64 (`frsqest`) fraction entries plus 256-entry exponent tables, not "128 entries".
+   (ps3recomp carries a copy of RP's tables, so it is not independent.)
+3. **FPSCR.** Every range the PDF left open is simply unused in ISA 9.3.
+4. **PowerXCell 8i double precision.** PH B-1 lists `dfma`, `fesd`, `frds`, `fscrrd` as 13 cycles
+   with a 6-cycle stall on PowerXCell 8i, while other DP arithmetic is 9/0. PH's text says DP is
+   "fully pipelined and dual-issued". GCC 9 `spu.md` models all FPD as 9 for `celledp`.
+   `opcodes.tsv` records PH as printed. **Decision needed before Phase 5**; `dfma` in particular
+   looks like a missed table update (it lacks the revision mark its neighbours have), but that is
+   an inference.
+5. **Channel retry (not in the PDF).** PH B-1 note 4: a second `rdch`/`wrch`/`rchcnt` to the same
+   channel (or among the event status/mask/ack channels) within 5 cycles is retried with a flush.
+   To be modeled in Phase 5.
+
+## Latencies
+
+Result latencies are in `opcodes.tsv` (PH B-1): simple fixed 2; word shift/rotate and byte ops 4;
+SP float 6; `fi`, conversions, 16-bit multiply 7; shuffle, quadword shift, estimates, link branch 4;
+load/store 6; channel/SPR 6; hint 15; Cell DP 13 with 6 stall. Pipeline stage letters and writeback
+staging are in PH tables B-5/B-6; PH prints N/A for non-link branches and also for `brsl`/`brasl`,
+so their link-register latency (4, as for `bisl`) is assumed; inline prefetch behaviour (15-cycle line fill) is in PH B.1.4.

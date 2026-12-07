@@ -1,0 +1,7 @@
+alias	canonical	opcode11
+bif	biz	0x128
+bihf	bihz	0x12a
+biht	bihnz	0x12b
+bit	binz	0x129
+lr	ori	0x020
+syscall	mtspr	0x10c
