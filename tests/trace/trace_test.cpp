@@ -2,6 +2,7 @@
 // and spu_cli driven through run_app.
 #include <gtest/gtest.h>
 
+#include <bit>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -262,6 +263,32 @@ TEST(Debugger, ViewsInFlightDma) {
   d.command("inspect-eib");
   EXPECT_TRUE(contains(out.str(), "op 0x40"));
   EXPECT_TRUE(contains(out.str(), " get SPE0 "));
+}
+
+TEST(Cli, LoadMemPreloadsMainStorageForTheDotKernel) {
+  const std::string elf = elf_file("dot.elf", dot_kernel().image);
+  const std::string a = elf_file("dot_a.bin", dot_vector(dot_a));
+  const std::string b = elf_file("dot_b.bin", dot_vector(dot_b));
+  std::uint32_t dot = 0;
+  for (std::uint32_t i = 0; i < kChunks * kChunkBytes / 4; ++i) dot += dot_a(i) * dot_b(i);
+  std::ostringstream lane;
+  lane << std::hex << std::bit_cast<std::uint32_t>(static_cast<float>(dot));
+  // With and without 0x.
+  const Cli session = run_cli({"--elf=" + elf, "--load-mem=0x10000:" + a,
+                               "--load-mem=20000:" + b, "--interactive"},
+                              "run\ninspect-regs r10\nquit\n");
+  ASSERT_EQ(session.code, 0) << session.err;
+  const std::string word = lane.str();
+  EXPECT_TRUE(contains(session.out, "r10  " + word + " " + word + " " + word + " " + word))
+      << session.out;
+
+  const std::string empty = elf_file("empty.bin", {});
+  for (const std::string& bad :
+       {std::string("--load-mem=10000"), std::string("--load-mem=10000:"),
+        std::string("--load-mem=zz:") + a, std::string("--load-mem=:") + a,
+        std::string("--load-mem=0:/nonexistent"), std::string("--load-mem=fff00:") + a})
+    EXPECT_EQ(run_cli({"--elf=" + elf, bad}).code, 1) << bad;
+  EXPECT_EQ(run_cli({"--elf=" + elf, "--load-mem=0:" + empty}).code, 0);
 }
 
 // Observation never changes behaviour: all exporters on, or none.

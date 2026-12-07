@@ -338,7 +338,7 @@ Delivered: `spu_trace` (JSONL and instruction traces, `TimingCollector` report),
 debugger, the umbrella header `spu/spu.hpp` (CMake target `spu::spu`), `spu_kernels`, and four
 microbenchmarks run from ELF images on `step_cycle()`. No change to `spu_core` or `spu_timing`.
 
-Tests: 281, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
+Tests: 282, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
 x86-64.
 
 ### Verified
@@ -364,4 +364,4 @@ x86-64.
 - The instruction trace has not been compared with RPCS3; the line format is ours.
 - No binary trace format (an earlier design item).
 - The test programs come from `tests/support/assembler.hpp`, not an SPU compiler.
-- The CLI cannot preload main storage.
+- The CLI cannot write main storage out to a file after a run.

@@ -1,4 +1,5 @@
-// Writes the microbenchmark kernels as ELF files: spu_kernels <directory>.
+// Writes the microbenchmark kernels as ELF files, and the dot product's input
+// vectors (big-endian floats): spu_kernels <directory>.
 #include <cstdio>
 #include <fstream>
 #include <string>
@@ -17,7 +18,8 @@ int main(int argc, char** argv) {
                static_cast<std::streamsize>(image.size()));
     return file.good();
   };
-  const bool ok = write("dot.elf", dot_kernel().image) &&
+  const bool ok = write("dot.elf", dot_kernel().image) && write("dot_a.bin", dot_vector(dot_a)) &&
+                  write("dot_b.bin", dot_vector(dot_b)) &&
                   write("loop_unhinted.elf", loop_kernel(false).image) &&
                   write("loop_hinted.elf", loop_kernel(true).image) &&
                   write("dp.elf", dp_kernel().image) && write("counter.elf", counter_kernel());

@@ -5,6 +5,7 @@
 #include <iterator>
 #include <optional>
 #include <ostream>
+#include <utility>
 #include <vector>
 
 #include "debugger.hpp"
@@ -17,6 +18,7 @@ constexpr const char* kUsage =
     "usage: spu_cli --elf=<path> [options]\n"
     "  --elf=<path>          load an SPU ELF into every SPE and start it\n"
     "  --elf=<n>:<path>      load into SPE n only (overrides the plain form)\n"
+    "  --load-mem=<hex_ea>:<file>  copy a file into main storage first; repeatable\n"
     "  --profile=cell|celledp   (default cell)\n"
     "  --spes=1..8           (default 1)\n"
     "  --dram-latency=<cycles>  500..1000 (default 500)\n"
@@ -34,7 +36,17 @@ struct Options {
   std::string elf_all;
   std::array<std::string, kMaxSpes> elf;
   std::string jsonl, rpcs3;
+  std::vector<std::pair<std::uint64_t, std::string>> memory;  // {EA, file}
 };
+
+std::optional<std::vector<std::uint8_t>> read_file(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) return std::nullopt;
+  std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file),
+                                  std::istreambuf_iterator<char>()};
+  if (file.bad()) return std::nullopt;
+  return bytes;
+}
 
 // Empty with a message on the first bad argument.
 std::optional<Options> parse(std::span<const std::string> args, std::ostream& err) {
@@ -73,6 +85,15 @@ std::optional<Options> parse(std::span<const std::string> args, std::ostream& er
         o.elf[static_cast<unsigned>(value[0] - '0')] = value.substr(2);
       else
         o.elf_all = value;
+    } else if (key == "--load-mem") {
+      // The address is hexadecimal, with or without 0x.
+      const std::size_t colon = value.find(':');
+      if (colon == std::string::npos || colon + 1 == value.size()) return bad();
+      std::string_view digits = std::string_view(value).substr(0, colon);
+      if (digits.starts_with("0x") || digits.starts_with("0X")) digits.remove_prefix(2);
+      const auto ea = number("0x" + std::string(digits));
+      if (!ea) return bad();
+      o.memory.emplace_back(*ea, value.substr(colon + 1));
     } else if (key == "--trace-jsonl") {
       o.jsonl = value;
     } else if (key == "--trace-rpcs3") {
@@ -137,18 +158,30 @@ int run_app(std::span<const std::string> args, std::istream& in, std::ostream& o
   if (o->timing_report) machine->add_observer(timing);
   Debugger debugger(*machine, out, o->max_cycles);
 
+  // In command-line order, so a later file wins where two overlap.
+  for (const auto& [ea, path] : o->memory) {
+    const auto bytes = read_file(path);
+    if (!bytes) {
+      err << "cannot read " << path << "\n";
+      return 1;
+    }
+    if (!machine->write_storage(ea, *bytes)) {
+      err << path << ": " << bytes->size() << " bytes at 0x" << std::hex << ea << std::dec
+          << " do not fit in storage\n";
+      return 1;
+    }
+  }
+
   bool loaded = false;
   for (unsigned i = 0; i < spes; ++i) {
     const std::string& path = o->elf[i].empty() ? o->elf_all : o->elf[i];
     if (path.empty()) continue;
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
+    const auto image = read_file(path);
+    if (!image) {
       err << "cannot read " << path << "\n";
       return 1;
     }
-    const std::vector<std::uint8_t> image{std::istreambuf_iterator<char>(file),
-                                          std::istreambuf_iterator<char>()};
-    const ElfError error = machine->load_elf(i, image);
+    const ElfError error = machine->load_elf(i, *image);
     if (error != ElfError::Ok) {
       err << path << ": " << to_string(error) << "\n";
       return 1;

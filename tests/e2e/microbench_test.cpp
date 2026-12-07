@@ -74,19 +74,15 @@ std::uint32_t float_bits(std::uint32_t integer) {
 TEST(Microbench, DoubleBufferedDotProductOverlapsDmaWithCompute) {
   const DotKernel k = dot_kernel();
   Bench r(1, Profile::Cell);
-  // Small integers: every product and partial sum is exact in single precision.
   constexpr std::uint32_t kCount = kChunks * kChunkBytes / 4;
-  std::vector<std::uint32_t> a, b, c;
+  std::vector<std::uint32_t> c;
   std::array<std::uint32_t, 4> lanes{};
   for (std::uint32_t i = 0; i < kCount; ++i) {
-    const std::uint32_t x = i % 7 + 1, y = i % 5 + 1;
-    a.push_back(float_bits(x));
-    b.push_back(float_bits(y));
-    c.push_back(float_bits(x * y));
-    lanes[i % 4] += x * y;
+    c.push_back(float_bits(dot_a(i) * dot_b(i)));
+    lanes[i % 4] += dot_a(i) * dot_b(i);
   }
-  ASSERT_TRUE(r.m.write_storage(kEaA, be_bytes(a)));
-  ASSERT_TRUE(r.m.write_storage(kEaB, be_bytes(b)));
+  ASSERT_TRUE(r.m.write_storage(kEaA, dot_vector(dot_a)));
+  ASSERT_TRUE(r.m.write_storage(kEaB, dot_vector(dot_b)));
   r.load(k.image);
   r.go();
 

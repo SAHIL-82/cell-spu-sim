@@ -2,6 +2,7 @@
 
 // The microbenchmark kernels, as SPU ELF images. Shared by the tests and by
 // spu_kernels, which writes them to files for use with spu_cli.
+#include <bit>
 #include <cstdint>
 #include <vector>
 
@@ -18,6 +19,17 @@ struct DotKernel {
   std::vector<std::uint8_t> image;
   std::vector<std::uint32_t> fma_pcs;  // the fma of each chunk's compute loop
 };
+
+// The test inputs: small integers, so that every product and partial sum is
+// exact in single precision.
+inline std::uint32_t dot_a(std::uint32_t i) { return i % 7 + 1; }
+inline std::uint32_t dot_b(std::uint32_t i) { return i % 5 + 1; }
+inline std::vector<std::uint8_t> dot_vector(std::uint32_t (*value)(std::uint32_t)) {
+  std::vector<std::uint32_t> words;
+  for (std::uint32_t i = 0; i < kChunks * kChunkBytes / 4; ++i)
+    words.push_back(std::bit_cast<std::uint32_t>(static_cast<float>(value(i))));
+  return be_bytes(words);
+}
 
 inline DotKernel dot_kernel() {
   using enum Opcode;

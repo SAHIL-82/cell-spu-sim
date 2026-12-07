@@ -40,7 +40,8 @@ ctest --test-dir build-asan -j 2 --output-on-failure
 ## Command line
 
 `spu_kernels` writes the microbenchmark programs, so there is something to run without an SPU
-toolchain. Main storage starts zeroed.
+toolchain, and input vectors for `dot.elf`. Main storage starts zeroed; `--load-mem` fills it from
+raw files.
 
 ```sh
 mkdir -p /tmp/k && ./build/tests/spu_kernels /tmp/k
@@ -50,10 +51,20 @@ mkdir -p /tmp/k && ./build/tests/spu_kernels /tmp/k
 ./build/src/cli/spu_cli --elf=/tmp/k/dot.elf --interactive
 ```
 
+`dot.elf` multiplies two vectors of 8,192 big-endian floats read from `0x10000` and `0x20000`,
+writes the products to `0x30000`, and leaves the dot product in every word of `r10`:
+
+```sh
+printf 'run\ninspect-regs r10\nquit\n' | ./build/src/cli/spu_cli --elf=/tmp/k/dot.elf \
+  --load-mem=0x10000:/tmp/k/dot_a.bin --load-mem=0x20000:/tmp/k/dot_b.bin \
+  --interactive --timing-report
+```
+
 | Flag | Meaning |
 |---|---|
 | `--elf=<path>` | load into every SPE and start it |
 | `--elf=<n>:<path>` | load into SPE `n` (overrides the plain form) |
+| `--load-mem=<hex_ea>:<file>` | copy a file into main storage before the run; repeatable, in order |
 | `--profile=cell\|celledp` | default `cell` |
 | `--spes=1..8` | default 1 |
 | `--dram-latency=<cycles>` | 500–1000, default 500 |
