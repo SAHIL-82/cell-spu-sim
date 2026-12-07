@@ -27,7 +27,7 @@ struct ExecContext {
 
 enum class MemOp : std::uint8_t { None, Load, Store };
 enum class ChannelOp : std::uint8_t { None, Read, Write, Count };
-enum class StopKind : std::uint8_t { None, Stop, Halt, InvalidInstruction };
+enum class StopKind : std::uint8_t { None, Stop, Halt, InvalidInstruction, InvalidChannel };
 enum class InterruptChange : std::uint8_t { None, Enable, Disable, Undefined };
 
 struct ExecResult {
@@ -49,6 +49,8 @@ struct ExecResult {
   bool write_fpscr = false;
   // cflts/cfltu: lanes (bit k = slot k) in the range hardware probes did not model.
   std::uint8_t unmodeled_lanes = 0;
+
+  friend bool operator==(const ExecResult&, const ExecResult&) = default;
 };
 
 // Pure: depends only on its arguments.
@@ -86,6 +88,39 @@ void start(SPEState& spe, const StepOptions& options = {});
 
 // Executes the instruction at the PC completely.
 StepResult step_insn(SPEState& spe, const StepOptions& options = {});
+
+// --- The steps step_insn is made of ------------------------------------------
+//
+// The timing layer calls these at the cycles where each happens, so both modes
+// run the same code. seq is the dynamic instruction number.
+struct InsnId {
+  std::uint32_t pc = 0;
+  std::uint32_t raw = 0;
+  std::uint64_t seq = 0;
+
+  friend bool operator==(const InsnId&, const InsnId&) = default;
+};
+
+ExecContext make_context(const SPEState& spe, std::uint32_t pc, const StepOptions& options);
+// With interrupts enabled and an event pending: saves the PC in SRR0 and goes
+// to address 0. Returns whether it did.
+bool take_interrupt(SPEState& spe, const StepOptions& options);
+// rdch, wrch, rchcnt (result.channel_op != None). options.channels must be set.
+// Blocked changes only the waiting status bit; otherwise result holds the value
+// read, or StopKind::InvalidChannel.
+ChannelStatus access_channel(SPEState& spe, ExecResult& result, const InsnId& id,
+                             const StepOptions& options);
+// An instruction other than a channel access ends a wait (after an interrupt).
+void end_channel_wait(SPEState& spe, const InsnId& id, const StepOptions& options);
+// The load or store of result.mem, if any.
+void access_memory(SPEState& spe, ExecResult& result, const InsnId& id,
+                   const StepOptions& options);
+// The interrupt-enable change of a taken branch.
+void apply_interrupt_change(SPEState& spe, const ExecResult& result, const InsnId& id,
+                            const StepOptions& options);
+// Writes RT, FPSCR, PC and the stop state, and counts the instruction.
+StepResult retire(SPEState& spe, const DecodedInsn& insn, const ExecResult& result,
+                  const InsnId& id, const StepOptions& options);
 
 struct RunResult {
   std::uint64_t executed = 0;  // instructions that completed

@@ -8,6 +8,7 @@
 #include "spu/elf_loader.hpp"
 #include "spu/exec.hpp"
 #include "spu/observer.hpp"
+#include "spu/pipeline.hpp"
 #include "spu/state.hpp"
 #include "spu/system.hpp"
 
@@ -19,12 +20,13 @@ struct MachineConfig {
   SystemConfig system{};
 };
 
-// A copy of everything in the machine between two cycles. Pipeline latches,
-// queues and rings are added here by the phases that introduce them.
+// A copy of everything in the machine between two cycles. Rings are added here
+// by the phase that introduces them.
 struct CycleSnapshot {
   std::uint64_t cycle = 0;  // cycles completed
   Profile profile = Profile::Cell;
   std::vector<SPEState> spes;
+  std::vector<PipelineState> pipelines;
   std::vector<std::uint8_t> main_storage;
 
   friend bool operator==(const CycleSnapshot&, const CycleSnapshot&) = default;
@@ -52,11 +54,12 @@ class Machine {
   ElfError load_elf(unsigned spe_index, std::span<const std::uint8_t> image);
 
   // Functional mode: executes whole instructions without advancing the clock.
+  // step_insn returns NotRunning while the SPE has instructions in the pipeline.
   void start(unsigned spe_index);
   StepResult step_insn(unsigned spe_index);
 
-  // Advances the clock by one SPU cycle: MFC engines, then isolation, then
-  // decrementers. SPUs do not execute on the clock yet (Phase 5).
+  // Advances the clock by one SPU cycle: MFC engines, isolation, decrementers,
+  // then every SPU's pipeline. A running SPU executes on this clock.
   void step_cycle();
 
   // The PPE's side: MMIO registers and main storage (aliased Local Stores
@@ -74,12 +77,14 @@ class Machine {
     authenticator_ = authenticator;
   }
 
-  CycleSnapshot snapshot() const { return {cycle_, profile_, spes_, ram_}; }
+  const PipelineState& pipeline(unsigned index) const { return pipelines_.at(index); }
+  CycleSnapshot snapshot() const { return {cycle_, profile_, spes_, pipelines_, ram_}; }
 
  private:
   explicit Machine(const MachineConfig& config)
       : profile_(config.profile),
         spes_(config.spe_count),
+        pipelines_(config.spe_count),
         ram_(config.system.main_storage_bytes),
         config_(config.system) {}
 
@@ -88,6 +93,7 @@ class Machine {
 
   Profile profile_;
   std::vector<SPEState> spes_;
+  std::vector<PipelineState> pipelines_;
   std::vector<std::uint8_t> ram_;
   SystemConfig config_;
   IsolationAuthenticator* authenticator_ = nullptr;

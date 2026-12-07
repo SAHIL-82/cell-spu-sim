@@ -85,6 +85,7 @@ struct Mfc {
   unsigned index;
   SPEState& spe;
   Tracer trace;
+  MfcLsAccess access{};
 
   void fault(MfcFault code, const MfcCommand& cmd, bool proxy) {
     MfcState& m = spe.mfc;
@@ -107,6 +108,7 @@ struct Mfc {
   }
 
   bool move(bool get, std::uint64_t ea, std::uint32_t lsa, std::uint32_t size, bool proxy) {
+    access = {lsa & spe.ls.lslr(), size, get};
     std::array<std::uint8_t, kLsLineBytes> buffer{};
     const std::span<std::uint8_t> data(buffer.data(), size);
     const std::size_t skip = closed(lsa, size, proxy);
@@ -138,6 +140,7 @@ struct Mfc {
       if (!storage_read(system, index, ea, line)) return fault(MfcFault::Storage, cmd, false);
       if (r.valid && r.ea != ea) trace(Component::Mfc, EventKind::ReservationLost, {r.ea, 0, 0, 0});
       spe.ls.write_bytes(lsa, line);
+      access = {lsa & spe.ls.lslr(), kLsLineBytes, true};
       r = {true, ea, line};
       trace(Component::Mfc, EventKind::ReservationSet, {ea, 0, 0, 0});
       status = 4;  // G
@@ -150,6 +153,7 @@ struct Mfc {
       r = {};
       if (store) {
         spe.ls.read_bytes(lsa, line);
+        access = {lsa & spe.ls.lslr(), kLsLineBytes, false};
         if (!storage_write(system, index, ea, line)) return fault(MfcFault::Storage, cmd, false);
       }
     }
@@ -216,6 +220,7 @@ struct Mfc {
         if (e.list_left == 0) return complete(q, i, proxy);
         std::array<std::uint8_t, 8> raw{};
         spe.ls.read_bytes(e.list_addr, raw);
+        access = {e.list_addr & spe.ls.lslr(), 8, false};
         std::uint32_t head = 0, leal = 0;
         for (unsigned k = 0; k < 4; ++k) head = (head << 8) | raw[k];
         for (unsigned k = 4; k < 8; ++k) leal = (leal << 8) | raw[k];
@@ -328,10 +333,10 @@ bool mfc_opcode_valid(std::uint32_t opcode) {
   }
 }
 
-void mfc_step(System& system, unsigned index) {
-  Mfc{system, index, system.spes[index],
-      {system.events, static_cast<std::uint8_t>(index)}}
-      .step();
+MfcLsAccess mfc_step(System& system, unsigned index) {
+  Mfc mfc{system, index, system.spes[index], {system.events, static_cast<std::uint8_t>(index)}};
+  mfc.step();
+  return mfc.access;
 }
 
 }  // namespace spu

@@ -73,13 +73,34 @@ enum class WarningCode : std::uint8_t {
   // its saturating path (ref: project spec). args = {code, Opcode, lane mask, I8}
   ConvertUnmodeled,
   BadMmioAccess,      // detail = offset
-  BadTagUpdate        // reserved MFC_WrTagUpdate condition; detail = value
+  BadTagUpdate,       // reserved MFC_WrTagUpdate condition; detail = value
+  // rdch or wrch of a reserved channel. args = {code, channel, value written,
+  // 1 for a write}
+  ReservedChannel
 };
 
 enum class StallReason : std::uint8_t {
   RawHazard, WawHazard, PipeConflict, DpFreeze, LsBusy, ChannelBlocked,
-  IlbEmpty, HintStall, Sync, BranchFlush
+  IlbEmpty, HintStall, Sync, BranchFlush, ChannelRetry
 };
+
+// Timing events (Phase 5). pc, insn and seq identify the instruction.
+//   Issue       flags = kIssueDual on the second of a pair; args = {pipe, slot}
+//   Stall       args = {StallReason, pipe, register or channel}
+//   RegRead     args = {register, port}
+//   Bypass      args = {register, port, producer seq, producer stage}
+//   StageEnter  args = {pipe, stage, result latency}
+//   Flush       args = {FlushReason, target}
+//   FetchRequest, FetchBeat  args = {LsClient, LS address}
+//   HintState   args = {HintPhase, trigger address, target address}
+//   LsGrant     args = {LsClient, address, bytes, first sub-array | count << 8}
+//   LsDeny      args = {loser LsClient, winner LsClient, address}
+//   LsStage     args = {LsClient, stage, address, 1 for a write}
+inline constexpr std::uint16_t kIssueDual = 1;
+
+enum class LsClient : std::uint8_t { None, Dma, Load, Store, Hint, FlushFetch, InlineFetch };
+enum class HintPhase : std::uint8_t { Armed, Ready, Hit, Stall, Ignored, Cancelled };
+enum class FlushReason : std::uint8_t { Start, Mispredict, ChannelRetry, Sync, Interrupt };
 
 struct CycleEvent {
   std::uint64_t cycle = 0;  // stamped by CycleEventStream

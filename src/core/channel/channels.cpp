@@ -1,7 +1,8 @@
 // Channel reads, writes and counts (spec: CBEA v1.02 chapter 9; ref:
-// channels.tsv). rchcnt of a reserved channel gives 0; rdch or wrch of a
-// reserved channel, or in the wrong direction, is invalid (ISA). Retail Cell
-// processors do not stop there (Handbook 17.1.3); we follow the architecture.
+// channels.tsv). Reserved channels behave as on retail Cell processors
+// (Handbook 17.1.3): count and read give 0, writes are dropped, and a warning
+// event is emitted instead of the ISA's invalid-channel stop. rdch or wrch of a
+// valid channel in the wrong direction still stops the SPU (ISA).
 #include "spu/channels.hpp"
 
 #include "../unit.hpp"
@@ -17,6 +18,10 @@ enum Channel : unsigned {
   kRdListStallStat = 25, kWrListStallAck = 26, kRdAtomicStat = 27, kWrOutMbox = 28,
   kRdInMbox = 29, kWrOutIntrMbox = 30,
 };
+
+constexpr bool is_reserved(unsigned channel) {
+  return channel == 5 || channel == 6 || channel == 10 || channel > kWrOutIntrMbox;
+}
 
 }  // namespace
 
@@ -39,6 +44,13 @@ std::uint32_t ChannelUnit::count(const SPEState& spe, unsigned channel) const {
 }
 
 ChannelStatus ChannelUnit::read(SPEState& spe, unsigned channel, std::uint32_t& value) {
+  if (is_reserved(channel)) {
+    value = 0;
+    detail::Tracer{events_, spe_}(
+        Component::Channel, EventKind::Warning,
+        {static_cast<std::uint64_t>(WarningCode::ReservedChannel), channel, 0, 0});
+    return ChannelStatus::Ok;
+  }
   const auto take = [&](auto& fifo) {
     if (fifo.empty()) return ChannelStatus::Blocked;
     value = fifo.pop();
@@ -71,6 +83,11 @@ ChannelStatus ChannelUnit::read(SPEState& spe, unsigned channel, std::uint32_t& 
 ChannelStatus ChannelUnit::write(SPEState& spe, unsigned channel, std::uint32_t value) {
   const detail::Tracer trace{events_, spe_};
   MfcState& mfc = spe.mfc;
+  if (is_reserved(channel)) {
+    trace(Component::Channel, EventKind::Warning,
+          {static_cast<std::uint64_t>(WarningCode::ReservedChannel), channel, value, 1});
+    return ChannelStatus::Ok;
+  }
   switch (channel) {
     case kWrEventMask: detail::write_event_mask(spe, value); break;
     case kWrEventAck: detail::write_event_ack(spe, value & event::kAll, trace); break;

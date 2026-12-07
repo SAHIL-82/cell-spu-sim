@@ -92,7 +92,8 @@ TEST(Opcodes, PowerXCell8iDoublePrecisionTimingMatchesDecisions) {
   };
   for (const char* name : {"dfa", "dfs", "dfm", "dfma", "dfms", "dfnma", "dfnms"})
     EXPECT_EQ(edp(name), "9/0") << name;
-  for (const char* name : {"fesd", "frds", "fscrrd"}) EXPECT_EQ(edp(name), "13/6") << name;
+  for (const char* name : {"fesd", "frds"}) EXPECT_EQ(edp(name), "9/0") << name;
+  EXPECT_EQ(edp("fscrrd"), "13/6");
 }
 
 TEST(Opcodes, ExactlyFiveInstructionsAreUnsupportedOnCell) {

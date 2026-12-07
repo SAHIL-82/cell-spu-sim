@@ -7,7 +7,7 @@
 | 2 Decoder and integer semantics | **done** (2026-12-07) |
 | 3 Soft-float | **done** (2026-12-07) |
 | 4 Channels, MFC, isolation | **done** (2026-12-07) |
-| 5 SPU timing | not started |
+| 5 SPU timing | **done** (2026-12-07), awaiting review |
 | 6 Multi-SPE, EIB, MIC | not started |
 | 7 CLI and end-to-end | not started |
 
@@ -225,7 +225,55 @@ Where the sources disagree with the PDF: `references/PROVENANCE.md` items 8-15.
 - Isolated loading uses a host-supplied authenticator; there is no RNG or persistent storage.
 - `CycleSnapshot` also copies main storage (1 MiB by default).
 
-## Phase 5 notes
+## Phase 5
 
-- Cross-check `celledp` `fesd`, `frds`, `fscrrd` (13/6) against GCC `gcc/config/spu/spu.md`.
-- Model the 5-cycle same-channel retry with pipeline flush.
+Delivered: `step_cycle()` executes SPUs. Doubleword dual issue, register scoreboard with
+forwarding, in-order commit at the register-file stage, the Cell DP freeze, the 3.5-line ILB, the
+one-entry branch target buffer with `hbr`/`hbra`/`hbrr`/`hbrp`, `sync`/`dsync`, the channel retry,
+and the single-ported Local Store with its 6- and 4-stage pipelines and 3-level priority. Core's
+`step_insn` is now a composition of functions the timing layer calls at their own cycles
+(`exec.hpp`). Reserved channels now behave as retail hardware. `fesd`/`frds` on `celledp` are 9/0
+(`references/PROVENANCE.md` item 4).
+
+Tests: 247, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
+x86-64.
+
+### Verified (hand-computed cycle counts)
+
+- Handbook issue examples B-2, B-3, B-4; latencies 2, 4, 6, 7; same-pair RAW.
+- DP: Cell freeze T+1..T+6 and 13-cycle latency; `celledp` one per cycle at 9.
+- Unhinted taken branch 18-cycle penalty, from flush plus refill stages.
+- Hint: free, stall and ignored windows at their boundaries; replacement; loop persistence.
+- `sync`, `dsync`, self-modifying code with and without `sync`, channel retry window.
+- LS stages, sub-array counts, DMA over loads over fetch, one grant per cycle, ILB starvation and
+  its removal by `hbrp`.
+- `step_insn` and `step_cycle` give identical state and identical register, memory, FPSCR and
+  instruction traces on a looping kernel (both profiles) and 40 random 600-instruction programs.
+
+### Timing rules worth knowing
+
+- Every result is written 8 cycles after issue on Cell (10 on `celledp`), so commit is in program
+  order; DP-stall instructions are later but the freeze keeps the order.
+- The 18-cycle mispredict and the 15-cycle (11 + 4) hint distance both come from the 15-cycle fetch.
+- Stale code runs until `sync`: the ILB holds copies.
+- Reading the decrementer, channel counts and DMA races differ between modes by design.
+
+### Assumed behaviour
+
+- Branches resolve at age 4; wrong-path instructions are not issued (they take no LS cycles).
+- Loads sample and stores write at the 4th LS stage; DMA data moves in the cycle it wins the port.
+- A channel retry costs the same as a mispredict (20 cycles from first access to reissue).
+- A fetch returns 128 bytes from the target aligned down to 64.
+- FPSCR is not forwarded: `fscrrd` waits for its writers, DP instructions wait for `fscrwr`.
+- A `fscrrd`-like DP stall instruction does not dual-issue.
+- A hint at an address that holds no branch does nothing.
+
+### Limits
+
+- No `spu_timing` or hardware comparison; the cycle model is checked against documents only.
+- DMA can take the LS every cycle (hardware: 1 in 8) until Phase 6; DMA starvation is overstated.
+- A DMA or PPE access to another SPE's Local Store alias takes no port cycle there.
+- Not modeled: pipelined hint mode, the hint fetch's three-idle-DMA-cycle rule, the 19-cycle
+  mispredict variant, the 3-cycle minimum instruction runout, ECC activity, the early-silicon
+  `hbr` bug.
+- `step_insn` is refused while instructions are in flight.

@@ -20,6 +20,8 @@ numbers only. binutils and GCC are GPLv3, RPCS3 and Linux are GPLv2.
 | FPU | Mueller et al., "The Vector Floating-Point Unit in a Synergistic Processor Element of a CELL Processor", ARITH-17 (2005), <https://www.acsel-lab.com/arithmetic/arith17/papers/ARITH17_Mueller.pdf> | `8b30c2b0ec1e5a8f` |
 | LX2 | Linux `arch/powerpc/platforms/cell/spufs/hw_ops.c` (`SPU_RUNCNTL_ISOLATE` use) | `292ac9b693fa`; `53f74ce210b7333e` |
 
+| GCC | GCC `gcc/config/spu/spu.md`, branch `releases/gcc-9` (the SPU port was removed in GCC 10), <https://github.com/gcc-mirror/gcc> | file `172ce602aac4f3e0` |
+
 CBEA chapters 7, 8, 9, 11, 16 and PH 5, 6.2, 17, 19 were the source for Phase 4 behaviour.
 
 The `revision` of BU is the repository head at retrieval time; the file hash identifies the content.
@@ -28,7 +30,7 @@ The `revision` of BU is the repository head at retrieval time; the file hash ide
 
 | File | Sources | Check |
 |---|---|---|
-| `opcodes.tsv` | BU, checked against RP, ISA, PH B-1 | 199/199 agree on format width and opcode (BU, RP, ISA) and pipe (BU, PH); one decided timing correction (`dfma`, below) |
+| `opcodes.tsv` | BU, checked against RP, ISA, PH B-1; GCC for `fesd`/`frds` | 199/199 agree on format width and opcode (BU, RP, ISA) and pipe (BU, PH); three decided timing corrections (`dfma`, `fesd`, `frds`, below) |
 | `modifier_forms.tsv`, `aliases.tsv` | BU, PH | flag bits sit at instruction bits `flag_bits << 14` |
 | `fpscr.tsv` | ISA 9.3 | covers bits 0..127 exactly (tested) |
 | `frest_*_lut.tsv`, `frsqest_*_lut.tsv` | **RP only** | exponent tables match the required exponent; full-mantissa sweeps meet the ISA 1 ulp bound |
@@ -63,8 +65,16 @@ BU names the 4:10 field `C` and the 25:31 field `T`.
      `opcodes.tsv` differs from PH as printed (`tools/extract.py` applies it). Basis: B-6 and its
      text, and the 12.8 GFLOPS/SPE peak (two DP fused multiply-adds per cycle at 3.2 GHz), which a
      6-cycle stall cannot reach.
-   - `fesd`, `frds`, `fscrrd` stay **13/6 as printed**. Phase 5 must cross-check them against the
-     `celledp` reservations in GCC `gcc/config/spu/spu.md`.
+   - `fesd`, `frds`, `fscrrd` were held at 13/6 pending a cross-check against GCC, done in Phase 5
+     (retrieved 2026-12-07). GCC `spu.md` has two DP reservations: `FPD` (`tune` `cell`: both pipes,
+     latency 7, its comment saying the 6-cycle stall is deliberately ignored) and `FPD_CELLEDP`
+     (latency 9, "dual-issuable, fully pipelined", `pipe0 + fp`). `extendsfdf2` (`fesd`) and
+     `truncdfsf2` (`frds`) have `type` `fpd`, so on `celledp` they get the 9-cycle pipelined
+     reservation, with no exception. **`fesd` and `frds` are now 9/0** (`tools/extract.py` applies
+     it).
+   - **`fscrrd` stays 13/6**: GCC has no instruction pattern for it (only the unused
+     `UNSPEC_FSCRRD` constant), so it gives no evidence either way.
+   - GCC is a compiler's scheduling model, not a hardware measurement.
 5. **Channel retry (not in the PDF).** PH B-1 note 4: a second `rdch`/`wrch`/`rchcnt` to the same
    channel (or among the event status/mask/ack channels) within 5 cycles is retried with a flush.
    Decided: modeled in Phase 5 as a 5-cycle retry plus pipeline flush.
@@ -79,7 +89,9 @@ BU names the 4:10 field `C` and the 25:31 field `T`.
 ## Channel, MFC and isolation differences (Phase 4)
 
 8. **Reserved channels.** ISA, CBEA and the PDF: `rdch`/`wrch` stop the SPU. PH 17.1.3: Cell/B.E.
-   and PowerXCell 8i do not (reads give 0, writes are dropped). We stop, as the PDF asks.
+   and PowerXCell 8i do not (reads give 0, writes are dropped). Decided in Phase 5: follow PH for
+   the reserved channels (5, 6, 10, above 30), with a warning event. PH says the same of a valid
+   channel used in the wrong direction; that case still stops, as the ISA says.
 9. **`SPU_RunCntl`.** CBEA 8.5.1: `10` is isolation *exit*, `11` isolation *load*. The PDF calls 2
    "Isolate". Linux's `SPU_RUNCNTL_ISOLATE` = 2 is a bit it ORs with RUNNABLE (LX2). CBEA is
    implemented.
@@ -101,3 +113,19 @@ SP float 6; `fi`, conversions, 16-bit multiply 7; shuffle, quadword shift, estim
 load/store 6; channel/SPR 6; hint 15; Cell DP 13 with 6 stall. Pipeline stage letters and writeback
 staging are in PH tables B-5/B-6; PH prints N/A for non-link branches and also for `brsl`/`brasl`,
 so their link-register latency (4, as for `bisl`) is assumed; inline prefetch behaviour (15-cycle line fill) is in PH B.1.4.
+
+## SPU timing (Phase 5)
+
+16. **Hint separation.** The PDF and PH 24.3.3: free if the hint precedes the branch by 11 cycles
+    plus 4 instruction pairs; ignored under 4 pairs plus 1 cycle. Modeled: the target takes 15
+    cycles to fetch (PH B.1.4), so the branch is free if it reaches issue 15 or more cycles after
+    the hint, stalls if sooner, and ignores the hint if fewer than 4 fetch groups separate them or
+    it arrives within 4 cycles. PH also calls only hints 8..31 instructions ahead "stallable"; we
+    stall any hint past the minimum. PH's pipelined hint mode and its "three idle DMA cycles" rule
+    for hint fetches are not modeled.
+17. **Mispredict penalty.** PDF 18 cycles; PH 24.3 "18 to 19, depending on the address of the
+    branch target". Modeled: 18 (resolve at age 4, then a 15-cycle fetch).
+18. **Hint latency.** PH B-1 gives 15; GCC's `HBR` reservation says 18. 15 is used, as the target
+    fetch time.
+19. **Local Store DMA rate.** PH 3.1.1.3: DMA uses the LS at most one cycle in eight. The Phase 4
+    transport can move a packet every cycle; the limit arrives with the EIB in Phase 6.

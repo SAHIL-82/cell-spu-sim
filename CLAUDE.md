@@ -45,8 +45,9 @@ Do not reopen these without the user's agreement.
 - **Channel retry (Phase 5):** a second access to the same channel within 5 cycles is retried with
   a pipeline flush.
 - **PowerXCell 8i `dfma`:** 9 cycles, 0 issue stall (corrects handbook Table B-1).
-- **PowerXCell 8i `fesd`, `frds`, `fscrrd`:** 13 cycles, 6 stall, as printed. Phase 5 must
-  cross-check them against the `celledp` reservations in GCC's `gcc/config/spu/spu.md`.
+- **PowerXCell 8i `fesd`, `frds`:** 9 cycles, 0 issue stall (GCC `spu.md` `celledp` reservation;
+  corrects handbook Table B-1). **`fscrrd`:** 13 cycles, 6 stall, as printed (GCC has no pattern).
+- **Reserved channels (5, 6, 10, >30):** read 0, writes dropped, warning event, as retail hardware.
 
 ## SPU conventions
 

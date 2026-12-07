@@ -66,9 +66,16 @@ void mmio_write(System& system, unsigned spe, MmioArea area, std::uint32_t offse
                 std::uint32_t value);
 
 bool mfc_opcode_valid(std::uint32_t opcode);
+// The Local Store access an MFC step made, which takes the SPE's LS port.
+struct MfcLsAccess {
+  std::uint32_t lsa = 0;
+  std::uint32_t bytes = 0;  // 0: the port was not used
+  bool write = false;
+};
+
 // One MFC step: at most one atomic command, command check, list element or
 // packet of up to 128 bytes.
-void mfc_step(System& system, unsigned spe);
+MfcLsAccess mfc_step(System& system, unsigned spe);
 // Privileged recovery after a fault: empties both queues and clears the fault.
 void mfc_purge(System& system, unsigned spe);
 

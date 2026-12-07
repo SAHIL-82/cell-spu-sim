@@ -1,6 +1,6 @@
 # Architecture
 
-Status: approved; Phase 4 complete (see `PROGRESS.md`).
+Status: approved; Phase 5 complete (see `PROGRESS.md`).
 
 ## 1. Targets and layout
 
@@ -16,8 +16,8 @@ src/core/             spu_core    (Layer 1)
   mfc/                queues (tag status), storage (RAM, aliases, snoop), engine (ordering,
                       lists, atomics)
 src/timing/           spu_timing  (Layer 2)
-  machine (clock, snapshot), ilb, hbr, issue, scoreboard, forwarding, pipes, ls_arbiter, ls_pipe,
-  mfc_engine, eib, mic
+  machine (clock, snapshot), pipeline (one SPU cycle), issue (scoreboard, forwarding, pipes),
+  front_end (ILB, hints, LS pipeline and arbiter); eib, mic (Phase 6)
 src/trace/            spu_trace: jsonl and binary exporters
 src/cli/              spu_cli
 tests/                one directory per module, plus tests/e2e
@@ -64,8 +64,8 @@ decides *what* happens:
 |---|---|---|---|
 | decode | `DecodedInsn` | immediately | on entering issue |
 | read operands | register list | immediately | register file or forwarding port |
-| execute | pure `ExecResult(insn, operands)` | immediately | first stage of the unit |
-| memory / channel | explicit `MemOp` / `ChannelOp` | immediately | when it wins the LS arbiter / reaches the channel stage |
+| execute | pure `ExecResult(insn, operands)` | immediately | at issue; the result rides in the record |
+| memory / channel | explicit `MemOp` / `ChannelOp` | immediately | LS array stage (port won at issue) / at issue |
 | commit | `commit(result)` | immediately | writeback stage |
 
 In timing mode the result rides in the stage latches and cannot be read or forwarded before its
@@ -83,18 +83,10 @@ A differential test runs every program in both modes and requires identical arch
 
 ### 4.1 Clock order
 
-Until Phase 5/6, `step_cycle()` runs only the MFCs (SPE index order, `assumed`; reservations are
-broken at the write that causes it), the isolation functions and the decrementers. The target order:
-
-`Machine::step_cycle()` runs fixed phases. Components read the previous cycle's latches and write
-the next ones, so SPE index order cannot leak into results.
-
-1. EIB (even SPU cycles only) and MIC
-2. MFC engines
-3. Decrementers, events, MMIO writes from the host
-4. For each SPE: LS arbitration → LS pipeline → execution pipes (writeback first) → issue → fetch
-5. Reservation snoop resolution, in bus-grant order
-6. Latch swap, snapshot
+`Machine::step_cycle()` runs: every MFC (SPE index order, `assumed`; reservations are broken at the
+write that causes it) → isolation → decrementers → for each SPE: LS pipeline → fetch fills → DMA
+claims the LS port → execution pipes (commit first-in) → issue → hint and instruction fetch
+arbitration. Phase 6 adds the EIB and MIC ahead of the MFCs.
 
 ### 4.2 Front end and issue
 
@@ -104,7 +96,7 @@ the next ones, so SPE index order cannot leak into results.
   plus refill stages.
 - Issue works on doubleword pairs. Stall reasons are an enum: `RawHazard`, `WawHazard`,
   `PipeConflict`, `DpFreeze`, `LsBusy`, `ChannelBlocked`, `IlbEmpty`, `HintStall`, `Sync`,
-  `BranchFlush`.
+  `BranchFlush`, `ChannelRetry`. (`WawHazard` is unused: commit is in program order.)
 
 ### 4.3 Units
 
@@ -122,8 +114,8 @@ the next ones, so SPE index order cannot leak into results.
 | branch hint | odd | 15 | ref |
 
 Per-instruction values are in `references/opcodes.tsv`. On `celledp`, `dfma` is 9/0 (a decided
-correction of the handbook) and `fesd`, `frds`, `fscrrd` are 13/6 as printed, to be cross-checked
-against GCC `spu.md` in Phase 5. The issue logic must also model the handbook's retry: a channel
+correction of the handbook), as are `fesd` and `frds` at 9/0 (GCC `spu.md`); `fscrrd` is 13/6 as
+printed. The issue logic also models the handbook's retry: a channel
 instruction within 5 cycles of another to the same channel is retried with a pipeline flush.
 
 ### 4.4 Local Store

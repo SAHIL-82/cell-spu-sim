@@ -12,7 +12,11 @@ std::optional<Machine> Machine::create(const MachineConfig& config) {
 ElfError Machine::load_elf(unsigned spe_index, std::span<const std::uint8_t> image) {
   SPEState& spe = spes_.at(spe_index);
   if (spe.isolation != IsolationPhase::Normal) return ElfError::Isolated;
-  return spu::load_elf(image, spe, &events_, static_cast<std::uint8_t>(spe_index));
+  const ElfError error =
+      spu::load_elf(image, spe, &events_, static_cast<std::uint8_t>(spe_index));
+  // A new program: nothing fetched or in flight survives.
+  if (error == ElfError::Ok) pipelines_[spe_index] = {};
+  return error;
 }
 
 void Machine::start(unsigned spe_index) {
@@ -20,6 +24,9 @@ void Machine::start(unsigned spe_index) {
 }
 
 StepResult Machine::step_insn(unsigned spe_index) {
+  PipelineState& pipeline = pipelines_.at(spe_index);
+  if (!pipeline.inflight.empty()) return StepResult::NotRunning;
+  pipeline = {};  // the clocked front end starts over after functional steps
   const auto id = static_cast<std::uint8_t>(spe_index);
   ChannelUnit channels(&events_, id);
   return spu::step_insn(spes_.at(spe_index), {&events_, id, &channels, profile_});
@@ -29,11 +36,20 @@ void Machine::step_cycle() {
   events_.begin_cycle(cycle_);
   System view = system();
   // assumed: within a cycle the MFCs are granted in SPE index order.
-  for (unsigned i = 0; i < spe_count(); ++i) mfc_step(view, i);
+  std::array<MfcLsAccess, kMaxSpes> dma{};
+  for (unsigned i = 0; i < spe_count(); ++i) dma[i] = mfc_step(view, i);
+  // The isolated load and exit functions take the SPU: in-flight work is lost.
+  for (unsigned i = 0; i < spe_count(); ++i)
+    if (spes_[i].isolation == IsolationPhase::Loading ||
+        spes_[i].isolation == IsolationPhase::Exiting)
+      pipelines_[i] = {};
   for (unsigned i = 0; i < spe_count(); ++i) isolation_step(view, i);
   const std::uint32_t period = config_.decrementer_period;
   if (period != 0 && cycle_ % period == period - 1)
     for (unsigned i = 0; i < spe_count(); ++i) decrementer_tick(view, i);
+  for (unsigned i = 0; i < spe_count(); ++i)
+    pipeline_cycle(pipelines_[i], spes_[i], dma[i],
+                   {cycle_, profile_, static_cast<std::uint8_t>(i), &events_});
   events_.end_cycle();
   ++cycle_;
 }

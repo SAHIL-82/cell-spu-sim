@@ -21,8 +21,11 @@ TEST(ChannelMap, DirectionsAndReservedChannelsFollowTheTable) {
     SPEState spe;
     ChannelUnit u;
     std::uint32_t v = 0;
-    EXPECT_EQ(u.read(spe, ch, v) != ChannelStatus::Invalid, readable.contains(ch)) << ch;
-    EXPECT_EQ(u.write(spe, ch, 0) != ChannelStatus::Invalid, writable.contains(ch)) << ch;
+    const bool reserved = ch == 5 || ch == 6 || ch == 10 || ch > 30;
+    EXPECT_EQ(u.read(spe, ch, v) != ChannelStatus::Invalid, readable.contains(ch) || reserved)
+        << ch;
+    EXPECT_EQ(u.write(spe, ch, 0) != ChannelStatus::Invalid, writable.contains(ch) || reserved)
+        << ch;
   }
 }
 
@@ -57,9 +60,24 @@ TEST(ChannelInstructions, BlockSetsTheWaitingBitAndResumes) {
   EXPECT_EQ(r.count_events(EventKind::ChannelBlock), 1u);
 }
 
-TEST(ChannelInstructions, InvalidChannelStopsAndRchcntDoesNot) {
-  for (const std::uint32_t word : {enc::rr(i_rdch, 1, 5), enc::rr(i_wrch, 1, 10),
-                                   enc::rr(i_wrch, 1, 29), enc::rr(i_rdch, 1, 127)}) {
+// Handbook 17.1.3: reserved channels read as zero and drop writes.
+TEST(ChannelInstructions, ReservedChannelsReadZeroDropWritesAndWarn) {
+  for (const unsigned ch : {5u, 6u, 10u, 31u, 127u}) {
+    for (const bool write : {false, true}) {
+      Rig r;
+      r.spe().gpr[1] = splat32(7);
+      put_word(r.spe(), 0, enc::rr(write ? i_wrch : i_rdch, 1, ch));
+      r.m.start(0);
+      EXPECT_EQ(r.m.step_insn(0), StepResult::Ok) << ch;
+      EXPECT_EQ(r.spe().status, 1u) << ch;
+      EXPECT_EQ(r.spe().gpr[1], write ? splat32(7) : Vec128{}) << ch;
+      EXPECT_EQ(r.count_events(EventKind::Warning), 1u) << ch;
+    }
+  }
+}
+
+TEST(ChannelInstructions, WrongDirectionStopsAndRchcntDoesNot) {
+  for (const std::uint32_t word : {enc::rr(i_wrch, 1, 29), enc::rr(i_rdch, 1, 28)}) {
     Rig r;
     put_word(r.spe(), 0, word);
     r.m.start(0);

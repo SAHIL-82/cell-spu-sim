@@ -114,6 +114,12 @@ for n, e in base.items():
 if timing.get("dfma", ("",) * 5)[3:] != ("13", "6"):
     sys.exit("dfma erratum: handbook row is not the expected 13/6")
 timing["dfma"] = (*timing["dfma"][:3], "9", "0")
+# Decided (../PROVENANCE.md): GCC spu.md schedules fesd and frds on celledp as
+# 9-cycle, fully pipelined; Table B-1 prints 13/6.
+for name in ("fesd", "frds"):
+    if timing.get(name, ("",) * 5)[3:] != ("13", "6"):
+        sys.exit(f"{name} erratum: handbook row is not the expected 13/6")
+    timing[name] = (*timing[name][:3], "9", "0")
 
 with open(out / "opcodes.tsv", "w") as f:
     f.write("mnemonic\tformat\topcode_bits\topcode\topcode11\tpipe\tunit\t"

@@ -47,6 +47,12 @@ void set_status(SPEState& spe, std::uint32_t value, const Emitter& emit) {
   spe.status = value;
 }
 
+void set_waiting(SPEState& spe, bool waiting, const Emitter& emit) {
+  set_status(spe, waiting ? spe.status | status::kWaitingForChannel
+                          : spe.status & ~status::kWaitingForChannel,
+             emit);
+}
+
 Operands read_operands(const SPEState& spe, const DecodedInsn& d) {
   Operands o;
   if (d.op == Opcode::Invalid) return o;
@@ -65,77 +71,66 @@ void start(SPEState& spe, const StepOptions& options) {
   set_status(spe, (spe.status & kIsolationBits) | status::kRunning, emit);
 }
 
-StepResult step_insn(SPEState& spe, const StepOptions& options) {
-  if ((spe.status & status::kRunning) == 0) return StepResult::NotRunning;
-  // The isolated load and exit functions own the SPU while they run.
-  if (spe.isolation == IsolationPhase::Loading || spe.isolation == IsolationPhase::Exiting)
-    return StepResult::NotRunning;
-
-  // An enabled event with interrupts on: save the PC and go to address 0.
-  if (spe.interrupts_enabled && spe.events.count != 0) {
-    const Emitter taken(options, spe.pc, 0, spe.instructions);
-    taken(Component::Branch, EventKind::Interrupt, {spe.pc, 0, 0, 0});
-    spe.srr0 = spe.pc;
-    spe.pc = 0;
-    spe.interrupts_enabled = false;
-  }
-
-  const std::uint32_t lslr = spe.ls.lslr();
-  const std::uint32_t pc = spe.pc & lslr & ~3u;
-  const DecodedInsn d = decode(spe.ls.read_u32(pc));
-  const Emitter emit(options, pc, d.raw, spe.instructions);
-
+ExecContext make_context(const SPEState& spe, std::uint32_t pc, const StepOptions& options) {
   ExecContext context;
   context.pc = pc;
-  context.lslr = lslr;
+  context.lslr = spe.ls.lslr();
   context.srr0 = spe.srr0;
   context.profile = options.profile;
   context.fpscr = spe.fpscr.value();
   context.external_condition = options.channels != nullptr
                                    ? options.channels->count(spe, 0) != 0
                                    : spe.events.count;
-  ExecResult r = execute(d, read_operands(spe, d), context);
+  return context;
+}
 
-  const auto unimplemented = [&] {
-    emit(Component::Diag, EventKind::Warning,
-         {static_cast<std::uint64_t>(WarningCode::Unimplemented),
-          static_cast<std::uint64_t>(d.op), 0, 0});
-    return StepResult::Unimplemented;
-  };
-  if (r.unimplemented) return unimplemented();
+bool take_interrupt(SPEState& spe, const StepOptions& options) {
+  if (!spe.interrupts_enabled || spe.events.count == 0) return false;
+  const Emitter emit(options, spe.pc, 0, spe.instructions);
+  emit(Component::Branch, EventKind::Interrupt, {spe.pc, 0, 0, 0});
+  spe.srr0 = spe.pc;
+  spe.pc = 0;
+  spe.interrupts_enabled = false;
+  return true;
+}
 
-  std::uint32_t stopped_status = 0;
+ChannelStatus access_channel(SPEState& spe, ExecResult& r, const InsnId& id,
+                             const StepOptions& options) {
+  const Emitter emit(options, id.pc, id.raw, id.seq);
+  std::uint32_t value = 0;
+  ChannelStatus result = ChannelStatus::Ok;
+  if (r.channel_op == ChannelOp::Count)
+    value = options.channels->count(spe, r.channel);
+  else if (r.channel_op == ChannelOp::Read)
+    result = options.channels->read(spe, r.channel, value);
+  else
+    result = options.channels->write(spe, r.channel, r.rt.preferred_u32());
 
-  if (r.channel_op != ChannelOp::None) {
-    if (options.channels == nullptr) return unimplemented();
-    std::uint32_t value = 0;
-    ChannelStatus result = ChannelStatus::Ok;
-    if (r.channel_op == ChannelOp::Count)
-      value = options.channels->count(spe, r.channel);
-    else if (r.channel_op == ChannelOp::Read)
-      result = options.channels->read(spe, r.channel, value);
-    else
-      result = options.channels->write(spe, r.channel, r.rt.preferred_u32());
-
-    if (result == ChannelStatus::Blocked) {
-      emit(Component::Channel, EventKind::ChannelBlock, {r.channel, 0, 0, 0});
-      set_status(spe, spe.status | status::kWaitingForChannel, emit);
-      return StepResult::ChannelBlocked;
-    }
-    if (result == ChannelStatus::Invalid) {
-      stopped_status = status::kInvalidChannel;
-      r.write_rt = false;
-    } else if (r.channel_op == ChannelOp::Write) {
-      emit(Component::Channel, EventKind::ChannelWrite, {r.channel, r.rt.preferred_u32(), 0, 0});
-    } else {
-      r.rt = Vec128::from_words(value, 0, 0, 0);
-      if (r.channel_op == ChannelOp::Read)
-        emit(Component::Channel, EventKind::ChannelRead, {r.channel, value, 0, 0});
-    }
+  if (result == ChannelStatus::Blocked) {
+    emit(Component::Channel, EventKind::ChannelBlock, {r.channel, 0, 0, 0});
+    set_waiting(spe, true, emit);
+    return result;
   }
+  if (result == ChannelStatus::Invalid) {
+    r.stop = StopKind::InvalidChannel;
+    r.write_rt = false;
+  } else if (r.channel_op == ChannelOp::Write) {
+    emit(Component::Channel, EventKind::ChannelWrite, {r.channel, r.rt.preferred_u32(), 0, 0});
+  } else {
+    r.rt = Vec128::from_words(value, 0, 0, 0);
+    if (r.channel_op == ChannelOp::Read)
+      emit(Component::Channel, EventKind::ChannelRead, {r.channel, value, 0, 0});
+  }
+  set_waiting(spe, false, emit);
+  return result;
+}
 
-  set_status(spe, spe.status & ~status::kWaitingForChannel, emit);
+void end_channel_wait(SPEState& spe, const InsnId& id, const StepOptions& options) {
+  set_waiting(spe, false, Emitter(options, id.pc, id.raw, id.seq));
+}
 
+void access_memory(SPEState& spe, ExecResult& r, const InsnId& id, const StepOptions& options) {
+  const Emitter emit(options, id.pc, id.raw, id.seq);
   if (r.mem == MemOp::Load) {
     r.rt = spe.ls.read_quad(r.address);
     emit(Component::Ls, EventKind::MemRead, {r.address, r.rt.u64(0), r.rt.u64(1), 0});
@@ -143,6 +138,28 @@ StepResult step_insn(SPEState& spe, const StepOptions& options) {
     spe.ls.write_quad(r.address, r.rt);
     emit(Component::Ls, EventKind::MemWrite, {r.address, r.rt.u64(0), r.rt.u64(1), 0});
   }
+}
+
+void apply_interrupt_change(SPEState& spe, const ExecResult& r, const InsnId& id,
+                            const StepOptions& options) {
+  const Emitter emit(options, id.pc, id.raw, id.seq);
+  if (r.interrupts == InterruptChange::Undefined) {
+    // The ISA leaves D=1, E=1 undefined. assumed: no change, with a warning.
+    emit(Component::Diag, EventKind::Warning,
+         {static_cast<std::uint64_t>(WarningCode::BothInterruptBits), 0, 0, 0});
+  } else if (r.interrupts != InterruptChange::None) {
+    const bool enable = r.interrupts == InterruptChange::Enable;
+    if (enable != spe.interrupts_enabled) {
+      emit(Component::Branch, EventKind::InterruptEnable,
+           {spe.interrupts_enabled ? 1u : 0u, enable ? 1u : 0u, 0, 0});
+      spe.interrupts_enabled = enable;
+    }
+  }
+}
+
+StepResult retire(SPEState& spe, const DecodedInsn& d, const ExecResult& r, const InsnId& id,
+                  const StepOptions& options) {
+  const Emitter emit(options, id.pc, id.raw, id.seq);
 
   if (r.write_rt) {
     const Vec128 old = spe.gpr[d.rt];
@@ -170,19 +187,7 @@ StepResult step_insn(SPEState& spe, const StepOptions& options) {
           static_cast<std::uint64_t>(d.imm)});
   }
 
-  if (r.interrupts == InterruptChange::Undefined) {
-    // The ISA leaves D=1, E=1 undefined. assumed: no change, with a warning.
-    emit(Component::Diag, EventKind::Warning,
-         {static_cast<std::uint64_t>(WarningCode::BothInterruptBits), 0, 0, 0});
-  } else if (r.interrupts != InterruptChange::None) {
-    const bool enable = r.interrupts == InterruptChange::Enable;
-    if (enable != spe.interrupts_enabled) {
-      emit(Component::Branch, EventKind::InterruptEnable,
-           {spe.interrupts_enabled ? 1u : 0u, enable ? 1u : 0u, 0, 0});
-      spe.interrupts_enabled = enable;
-    }
-  }
-
+  std::uint32_t stopped_status = 0;
   switch (r.stop) {
     case StopKind::None:
       break;
@@ -194,6 +199,9 @@ StepResult step_insn(SPEState& spe, const StepOptions& options) {
       break;
     case StopKind::InvalidInstruction:
       stopped_status = status::kInvalidInstruction;
+      break;
+    case StopKind::InvalidChannel:
+      stopped_status = status::kInvalidChannel;
       break;
   }
 
@@ -212,6 +220,38 @@ StepResult step_insn(SPEState& spe, const StepOptions& options) {
        {static_cast<std::uint64_t>(d.op), r.next_pc, spe.status, 0}, flags);
 
   return stopped_status != 0 ? StepResult::Stopped : StepResult::Ok;
+}
+
+StepResult step_insn(SPEState& spe, const StepOptions& options) {
+  if ((spe.status & status::kRunning) == 0) return StepResult::NotRunning;
+  // The isolated load and exit functions own the SPU while they run.
+  if (spe.isolation == IsolationPhase::Loading || spe.isolation == IsolationPhase::Exiting)
+    return StepResult::NotRunning;
+
+  take_interrupt(spe, options);
+
+  const std::uint32_t pc = spe.pc & spe.ls.lslr() & ~3u;
+  const DecodedInsn d = decode(spe.ls.read_u32(pc));
+  const InsnId id{pc, d.raw, spe.instructions};
+  const Emitter emit(options, pc, d.raw, id.seq);
+  ExecResult r = execute(d, read_operands(spe, d), make_context(spe, pc, options));
+
+  if (r.unimplemented || (r.channel_op != ChannelOp::None && options.channels == nullptr)) {
+    emit(Component::Diag, EventKind::Warning,
+         {static_cast<std::uint64_t>(WarningCode::Unimplemented),
+          static_cast<std::uint64_t>(d.op), 0, 0});
+    return StepResult::Unimplemented;
+  }
+
+  if (r.channel_op != ChannelOp::None) {
+    if (access_channel(spe, r, id, options) == ChannelStatus::Blocked)
+      return StepResult::ChannelBlocked;
+  } else {
+    end_channel_wait(spe, id, options);
+  }
+  access_memory(spe, r, id, options);
+  apply_interrupt_change(spe, r, id, options);
+  return retire(spe, d, r, id, options);
 }
 
 RunResult run(SPEState& spe, std::uint64_t limit, const StepOptions& options) {
