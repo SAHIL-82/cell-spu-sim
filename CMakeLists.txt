@@ -28,6 +28,8 @@ spu_generate_estimates(${PROJECT_SOURCE_DIR}/references ${PROJECT_BINARY_DIR}/ge
 
 add_subdirectory(src/core)
 add_subdirectory(src/timing)
+add_subdirectory(src/trace)
+add_subdirectory(src/cli)
 
 include(CTest)
 if(BUILD_TESTING)

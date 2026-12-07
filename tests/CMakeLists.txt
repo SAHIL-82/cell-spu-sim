@@ -53,3 +53,12 @@ target_include_directories(e2e_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 spu_add_test(reference_tests
   references/tables_test.cpp
   references/estimate_lut_test.cpp)
+target_sources(e2e_tests PRIVATE e2e/microbench_test.cpp)
+target_link_libraries(e2e_tests PRIVATE spu::spu)
+# Writes the microbenchmark ELFs for use with spu_cli.
+add_executable(spu_kernels e2e/write_kernels.cpp)
+target_link_libraries(spu_kernels PRIVATE spu_core spu_warnings)
+target_include_directories(spu_kernels PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+spu_add_test(trace_tests trace/trace_test.cpp)
+target_link_libraries(trace_tests PRIVATE spu_debugger)
+target_include_directories(trace_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

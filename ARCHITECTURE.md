@@ -1,12 +1,12 @@
 # Architecture
 
-Status: approved; Phase 6 complete (see `PROGRESS.md`).
+Status: approved; Phase 7 complete (see `PROGRESS.md`).
 
 ## 1. Targets and layout
 
 ```
 include/spu/          public API: types, local_store, fixed_queue, state, observer, elf_loader,
-                      exec, channels, system, machine
+                      exec, channels, system, machine, trace, report, spu (umbrella)
 src/core/             spu_core    (Layer 1)
   local_store, elf_loader   (Vec128 and SPEState are header-only)
   isa/                decoder (holds the table), disassembler (the test encoder is spu/encoder.hpp)
@@ -18,8 +18,8 @@ src/core/             spu_core    (Layer 1)
 src/timing/           spu_timing  (Layer 2)
   machine (clock, snapshot), pipeline (one SPU cycle), issue (scoreboard, forwarding, pipes),
   front_end (ILB, hints, LS pipeline and arbiter), eib, mic
-src/trace/            spu_trace: jsonl and binary exporters
-src/cli/              spu_cli
+src/trace/            spu_trace: names, jsonl and rpcs3 exporters, timing report
+src/cli/              debugger and argument handling (spu_debugger), spu_cli
 tests/                one directory per module, plus tests/e2e
 references/           verified tables and provenance
 ```
@@ -176,17 +176,23 @@ Event kinds include: `FetchRequest/Beat`, `HintState`, `Issue`, `Stall(reason)`,
 `CycleSnapshot` is a read-only copy of all latches, queues, rings and arbiters at the end of cycle T.
 
 Public control API: `step_cycle()`, `step_insn(spe)`, `run(limit)`, `snapshot()`,
-`add_observer()`.
+`add_observer()`. (`run` is the debugger's; `Machine` has the rest.)
 
 **JSONL**, one object per event, schema version in the first line:
 
 ```json
-{"c":1042,"spe":0,"comp":"ls","kind":"deny","pc":"0x00120","seq":311,"winner":"dma","loser":"load"}
+{"c":1042,"spe":0,"comp":"ls","kind":"ls_deny","seq":311,"pc":"0x120","insn":"0x0","flags":0,"loser":"load","winner":"dma","address":"0x400"}
 ```
 
-The **binary** format is a versioned header plus fixed-size little-endian records.
-`trace-rpcs3-diff` compares per-instruction `PC, RT, value` records; the exact RPCS3 log format will
-be taken from its source.
+`spe` is `null` for machine-wide events. The fields after `flags` are the event's `args`, named per
+kind as in `observer.hpp`; addresses and register data are hex strings.
+
+**Instruction trace** (`--trace-rpcs3`): `PC word mnemonic [rNNN=value]`, one stream per SPE. The
+format is ours; producing the same lines from RPCS3 is left to the comparison. There is no binary
+trace format.
+
+**Timing report:** `TimingCollector` classifies each active SPU cycle as dual issue, single issue
+or one lost-cycle cause, from events alone.
 
 ## 7. Verification
 

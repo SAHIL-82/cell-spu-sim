@@ -9,7 +9,7 @@
 | 4 Channels, MFC, isolation | **done** (2026-12-07) |
 | 5 SPU timing | **done** (2026-12-07), reviewed |
 | 6 Multi-SPE, EIB, MIC | **done** (2026-12-07) |
-| 7 CLI and end-to-end | not started |
+| 7 CLI and end-to-end | **done** (2026-12-07), awaiting review |
 
 ## Phase 0
 
@@ -331,3 +331,37 @@ with the same behavioural assertions.
   FlexIO/IOIF traffic and its bandwidth, XDR banks, refresh and read/write turnaround, resource
   allocation tokens, MFC classes, TLB.
 - `read_storage`, `write_storage` and MMIO still act at once, outside the bus.
+
+## Phase 7
+
+Delivered: `spu_trace` (JSONL and instruction traces, `TimingCollector` report), the `spu_cli` cycle
+debugger, the umbrella header `spu/spu.hpp` (CMake target `spu::spu`), `spu_kernels`, and four
+microbenchmarks run from ELF images on `step_cycle()`. No change to `spu_core` or `spu_timing`.
+
+Tests: 279, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
+x86-64.
+
+### Verified
+
+- Double-buffered DMA tile: exact dot product and output array; dual issue; every get after the
+  first pair is in flight while compute runs.
+- Hinted against unhinted loop (100 iterations): 1 against 19 cycles from branch to target;
+  18 x 99 against 18 mispredict cycles; total difference 18 x 98.
+- `dfma` loop: identical results on both profiles, equal to host binary64 `fma`; issue interval 7
+  against 1.
+- 4 SPEs on one lock line: count of 100, `Lr` from snoops, identical event streams on replay.
+- Report categories add up to the total; tracing on or off gives the same cycle count.
+
+### Report definitions
+
+- Total cycles: those in which the SPU issued, stalled or drained.
+- Dual-issue rate: dual-issue cycles over issue cycles.
+- Refill cycles after a flush are charged to what caused the flush, not to ILB starvation.
+- A pipe or alignment conflict only ever costs the second slot, so it is listed under single issue.
+
+### Limits
+
+- The instruction trace has not been compared with RPCS3; the line format is ours.
+- No binary trace format (an earlier design item).
+- The test programs come from `tests/support/assembler.hpp`, not an SPU compiler.
+- The CLI cannot preload main storage.
