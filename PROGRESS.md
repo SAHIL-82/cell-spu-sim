@@ -365,3 +365,9 @@ x86-64.
 - No binary trace format (an earlier design item).
 - The test programs come from `tests/support/assembler.hpp`, not an SPU compiler.
 - The CLI cannot write main storage out to a file after a run.
+
+## Web frontend (`web/`)
+
+Trace viewer over JSONL schema 1. 8 Vitest tests: the six demo traces load, a straight replay equals
+checkpointed seeking, and the viewer's timing collector equals `--timing-report`. No C++ changed.
+See README for what the trace cannot show.

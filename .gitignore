@@ -6,3 +6,6 @@ build/
 compile_commands.json
 .DS_Store
 build-asan/
+web/node_modules/
+web/dist/
+web/public/traces/

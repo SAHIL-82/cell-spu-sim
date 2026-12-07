@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #0f3d5e;
+  --color-teal-ink: #0e7490;
+  --color-hair: #cbd5e1;
+  --color-even: #1d4ed8;
+  --color-odd: #0f766e;
+  --color-dma: #d97706;
+  --color-stall: #dc2626;
+  --font-mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+html, body, #root { height: 100%; }
+body { background: #fff; color: #0f172a; }
+svg text { font-family: var(--font-mono); fill: #334155; }
+.btn { border: 1px solid var(--color-hair); padding: 2px 10px; background: #fff; cursor: pointer; }
+.btn:hover { border-color: var(--color-ink); }
+.btn:disabled { opacity: 0.4; cursor: default; }
+.btn-on { border-color: var(--color-ink); background: var(--color-ink); color: #fff; }

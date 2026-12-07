@@ -146,6 +146,39 @@ The breakdown rows add up to the total. A mispredict, channel retry or `sync` is
 cycles and the instruction refill that follows. "ILB starvation" is only an empty buffer with no
 flush to blame.
 
+## Web frontend
+
+`web/` is a trace viewer (React, TypeScript, Vite, Tailwind, hand-drawn SVG). It runs no simulation:
+every frame is rebuilt from the events in a `--trace-jsonl` file.
+
+Needs Node 22 or newer, besides the build requirements above.
+
+```sh
+cd web
+npm install
+npm run dev       # the first run builds spu_cli and generates the demo traces
+```
+
+| Command | Does |
+|---|---|
+| `npm run traces` | regenerate the demo traces in `web/public/traces/` (not committed) |
+| `npm run build` | type-check and build to `web/dist/` (includes whatever traces exist) |
+| `npm test` | check the viewer against the demo traces and the CLI's timing reports |
+
+The demos are `dot_cell`, `hbrr_unhinted`, `hbrr_hinted`, `dfma_cell`, `dfma_celledp` and
+`lockline_4spe`. To view your own run, drop its `.jsonl` or `.jsonl.gz` on the page. Add a `.dis`
+file (output of the debugger's `disasm`) to see operands; without it only mnemonics are shown.
+
+Views: one SPE's die, the 8-SPE chip with its four EIB rings, and a side-by-side timing report.
+Arrow keys step a cycle and space plays.
+
+Limits:
+
+- The drawings are logical schematics, not physical floorplans.
+- The trace has no Local Store image, ILB contents, channel counts or PPE-side mailbox contents.
+  ILB line addresses are inferred from fetch events, and the rest is not shown.
+- A trace is held in memory; the viewer refuses one longer than 5,000,000 cycles.
+
 ## Library
 
 Link `spu::spu` and include one header:
