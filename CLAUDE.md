@@ -70,22 +70,27 @@ Do not reopen these without the user's agreement.
 
 ## Build and test
 
+Local Mac rules, to keep CPU thermals low:
+
+- Always cap build and test jobs at 2 (`-j 2`). Never use a bare `-j`.
+- Iterate on arm64 RelWithDebInfo only. Run arm64 ASan+UBSan once, right before committing a phase.
+- Do not build x86-64 under Rosetta locally. (A GitHub Actions x86-64 job may be added later.)
+
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
-cmake --build build -j
-ctest --test-dir build --output-on-failure
+cmake --build build -j 2
+ctest --test-dir build -j 2 --output-on-failure
 
 cmake -S . -B build-asan -DSPU_SANITIZE=ON      # ASan + UBSan
-cmake --build build-asan -j
-ctest --test-dir build-asan --output-on-failure
+cmake --build build-asan -j 2
+ctest --test-dir build-asan -j 2 --output-on-failure
 ```
 
-The first configure downloads GoogleTest (pinned by hash). The sanitizer build takes about 30 s to
-test.
+The first configure downloads GoogleTest (pinned by hash). The sanitizer tests take under a minute.
 
 ## Git rules
 
-- Never commit a broken build or a failing test. Run `ctest --output-on-failure` before every commit.
+- Never commit a broken build or a failing test. Run `ctest -j 2 --output-on-failure` before every commit.
 - Conventional commits: `feat(decoder): ...`, `fix(softfloat): ...`, `test(mfc): ...`.
 - At the end of each phase: update `PROGRESS.md` (test counts, verified specs, known edge cases),
   commit, and push to `origin main`.
