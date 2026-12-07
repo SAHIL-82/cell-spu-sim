@@ -206,7 +206,7 @@ TEST(OperandMetadata, ResultDependsOnExactlyTheListedOperands) {
     const auto op = static_cast<Opcode>(i);
     const InsnInfo& info = insn_info(op);
     DecodedInsn d = decode(static_cast<std::uint32_t>(info.opcode11) << 21);
-        // These list a register that has no functional effect: iret ignores RA
+    // These list a register that has no functional effect: iret ignores RA
     // (spec); stopd, hbr and mtspr read only for issue timing.
     const bool timing_only = op == Opcode::i_iret || op == Opcode::i_stopd ||
                              op == Opcode::i_hbr || op == Opcode::i_mtspr;

@@ -126,8 +126,12 @@ gating of the five PowerXCell 8i compares. `StepOptions::profile` selects it; `M
 own. New events: `FpscrChange`, warning `ConvertUnmodeled`. Only `rdch`, `wrch` and `rchcnt` still
 need an interface (Phase 4).
 
-Tests: 151, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan) and as x86-64 under Rosetta
-(ASan+UBSan). Still not built on Linux.
+Tests: 152, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). The 151 before the review
+fixes also passed as x86-64 under Rosetta (ASan+UBSan); local Rosetta builds have since been
+dropped. Still not built on Linux.
+
+Review fixes: `Machine::step_insn` now passes the machine's profile (it ran everything as `cell`),
+and configuration fails if an estimate table has the wrong number of rows.
 
 ### Verified
 

@@ -1,8 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <array>
+#include <cstdint>
+
 #include <string>
 #include <vector>
 
+#include "spu/encoder.hpp"
 #include "spu/machine.hpp"
 #include "support/elf_writer.hpp"
 
@@ -135,4 +139,24 @@ TEST(Machine, ObservationDoesNotChangeState) {
   EventRecorder rec;
   EXPECT_EQ(run(nullptr), run(&rec));
   EXPECT_FALSE(rec.events.empty());
+}
+
+// The five PowerXCell 8i compares (ISA v1.2) run on a celledp machine and are
+// invalid instructions on a cell one.
+TEST(Machine, StepsWithItsOwnProfile) {
+  using enum spu::Opcode;
+  for (const spu::Opcode op : {i_dfceq, i_dfcmeq, i_dfcgt, i_dfcmgt, i_dftsv}) {
+    for (const Profile profile : {Profile::Cell, Profile::CellEdp}) {
+      auto m = Machine::create({profile, 2}).value();
+      const std::uint32_t word = spu::enc::rr(op, 3, 1, 2);
+      const std::array<std::uint8_t, 4> bytes{
+          static_cast<std::uint8_t>(word >> 24), static_cast<std::uint8_t>(word >> 16),
+          static_cast<std::uint8_t>(word >> 8), static_cast<std::uint8_t>(word)};
+      m.spe(1).ls.write_bytes(0, bytes);
+      m.start(1);
+      const bool edp = profile == Profile::CellEdp;
+      EXPECT_EQ(m.step_insn(1), edp ? spu::StepResult::Ok : spu::StepResult::Stopped);
+      EXPECT_EQ(m.spe(1).status, edp ? spu::status::kRunning : spu::status::kInvalidInstruction);
+    }
+  }
 }
