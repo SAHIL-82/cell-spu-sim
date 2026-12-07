@@ -1,6 +1,5 @@
 #include "app.hpp"
 
-#include <charconv>
 #include <fstream>
 #include <istream>
 #include <iterator>
@@ -9,6 +8,7 @@
 #include <vector>
 
 #include "debugger.hpp"
+#include "number.hpp"
 
 namespace spu::cli {
 namespace {
@@ -35,14 +35,6 @@ struct Options {
   std::array<std::string, kMaxSpes> elf;
   std::string jsonl, rpcs3;
 };
-
-std::optional<std::uint64_t> number(std::string_view text) {
-  std::uint64_t v = 0;
-  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), v);
-  if (text.empty() || error != std::errc{} || end != text.data() + text.size())
-    return std::nullopt;
-  return v;
-}
 
 // Empty with a message on the first bad argument.
 std::optional<Options> parse(std::span<const std::string> args, std::ostream& err) {

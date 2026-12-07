@@ -66,6 +66,11 @@ std::string_view to_string(DmaPhase p) {
       "enqueue", "start", "list_element", "packet", "stall", "resume", "complete"};
   return lookup(names, p);
 }
+std::string_view to_string(BusOp op) {
+  static constexpr std::array<std::string_view, 8> names{
+      "none", "put", "get", "getllar", "putllc", "putlluc", "ppe_read", "ppe_write"};
+  return lookup(names, op);
+}
 std::string_view to_string(WarningCode c) {
   static constexpr std::array<std::string_view, 7> names{
       "unimplemented",    "both_interrupt_bits", "convert_unmodeled",      "bad_mmio_access",

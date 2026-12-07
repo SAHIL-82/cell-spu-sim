@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 
 #include "app.hpp"
@@ -132,6 +133,25 @@ TEST(JsonlTrace, HeaderThenOneObjectPerEvent) {
             R"("insn":"0x0","flags":0,"loser":"load","winner":"dma","address":"0x400"})");
 }
 
+// A repeated key would silently replace the first in most JSON readers.
+TEST(JsonlTrace, NoKindRepeatsAKey) {
+  for (unsigned k = 0; k <= static_cast<unsigned>(EventKind::SnoopInvalidate); ++k) {
+    std::ostringstream out;
+    JsonlTraceWriter writer(out, Profile::Cell, 1);
+    CycleEvent e;
+    e.kind = static_cast<EventKind>(k);
+    writer.on_event(e);
+    const std::string line = lines(out.str()).at(1);
+    std::set<std::string> keys;
+    // A key is a quoted string followed by a colon.
+    for (std::size_t end = line.find("\":"); end != std::string::npos;
+         end = line.find("\":", end + 1)) {
+      const std::size_t start = line.rfind('"', end - 1);
+      EXPECT_TRUE(keys.insert(line.substr(start + 1, end - start - 1)).second) << line;
+    }
+  }
+}
+
 // il and lnop dual issue; ai waits for il (2 cycles); stop.
 TEST(TimingReport, CountsIssueAndStallCycles) {
   Machine m = Machine::create({}).value();
@@ -208,6 +228,28 @@ TEST(Debugger, StepsInspectsAndBreaks) {
   EXPECT_FALSE(d.command("quit"));
 }
 
+TEST(Debugger, SteppingStopsAndSaysWhy) {
+  Machine m = Machine::create({Profile::Cell, 2, {}, {}}).value();
+  std::ostringstream out;
+  cli::Debugger d(m, out, 2000);
+  ASSERT_EQ(m.load_elf(0, loop_kernel(false).image), ElfError::Ok);  // 2123 cycles
+  ASSERT_EQ(m.load_elf(1, tiny()), ElfError::Ok);
+  m.start(0);
+  m.start(1);
+  d.command("si 100 1");
+  EXPECT_TRUE(contains(out.str(), "SPE 1 is not running"));
+  EXPECT_LT(m.cycle(), 100u);  // SPE 0 is not run on to its end
+  out.str("");
+  d.command("delete");
+  EXPECT_TRUE(contains(out.str(), "usage: delete <pc>"));
+  for (const char* command : {"sc 5000", "sc", "si", "run"}) {
+    out.str("");
+    d.command(command);
+    EXPECT_TRUE(contains(out.str(), "reached --max-cycles")) << command;
+    EXPECT_EQ(m.cycle(), 2000u);
+  }
+}
+
 TEST(Debugger, ViewsInFlightDma) {
   Machine m = Machine::create({}).value();
   std::ostringstream out;
@@ -245,6 +287,7 @@ TEST(Cli, FlagsInteractiveModeAndErrors) {
   EXPECT_EQ(session.code, 0) << session.err;
   EXPECT_TRUE(contains(session.out, "r4  00000006"));
   EXPECT_EQ(run_cli({"--elf=" + elf, "--max-cycles=3"}).code, 2);
+  EXPECT_EQ(run_cli({"--elf=" + elf, "--max-cycles=0x3"}).code, 2);
   for (const std::vector<std::string>& bad :
        {std::vector<std::string>{}, {"--elf=/nonexistent"}, {"--elf=" + elf, "--spes=9"},
         {"--elf=" + elf, "--dram-latency=499"}, {"--elf=" + elf, "--profile=ps3"},

@@ -1,11 +1,12 @@
 #include "debugger.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <istream>
 #include <optional>
 #include <ostream>
 #include <sstream>
+
+#include "number.hpp"
 
 namespace spu::cli {
 namespace {
@@ -24,20 +25,6 @@ std::string quad(const Vec128& v) {
   std::string s;
   for (unsigned i = 0; i < 4; ++i) s += (i != 0 ? " " : "") + hex(v.u32(i), 8).substr(2);
   return s;
-}
-
-// Decimal, or hexadecimal with 0x.
-std::optional<std::uint64_t> number(std::string_view text) {
-  int base = 10;
-  if (text.starts_with("0x") || text.starts_with("0X")) {
-    base = 16;
-    text.remove_prefix(2);
-  }
-  std::uint64_t v = 0;
-  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), v, base);
-  if (text.empty() || error != std::errc{} || end != text.data() + text.size())
-    return std::nullopt;
-  return v;
 }
 
 constexpr const char* kHelp =
@@ -71,12 +58,6 @@ const char* packet_stage(PacketStage s) {
   return names[static_cast<std::size_t>(s)];
 }
 
-const char* bus_op(BusOp op) {
-  static constexpr std::array<const char*, 8> names{
-      "none", "put", "get", "getllar", "putllc", "putlluc", "ppe-read", "ppe-write"};
-  return names[static_cast<std::size_t>(op)];
-}
-
 const char* element_name(unsigned position) {
   static constexpr std::array<const char*, 12> names{
       "IOIF0", "SPE6", "SPE4", "SPE2", "SPE0", "MIC", "PPE", "SPE1", "SPE3", "SPE5", "SPE7",
@@ -93,9 +74,7 @@ const char* mfc_stage(MfcStage s) {
 }  // namespace
 
 Debugger::Debugger(Machine& machine, std::ostream& out, std::uint64_t max_cycles)
-    : m_(machine), out_(out), max_cycles_(max_cycles), first_cycle_(machine.cycle()) {
-  m_.add_observer(*this);
-}
+    : m_(machine), out_(out), max_cycles_(max_cycles), first_cycle_(machine.cycle()) {}
 
 void Debugger::on_cycle_begin(std::uint64_t) {
   last_.clear();
@@ -119,6 +98,12 @@ bool Debugger::idle() const {
 }
 
 void Debugger::step() { m_.step_cycle(); }
+
+bool Debugger::at_max_cycles() {
+  if (m_.cycle() < max_cycles_) return false;
+  out_ << "reached --max-cycles\n";
+  return true;
+}
 
 Debugger::Halt Debugger::run(std::uint64_t limit) {
   for (std::uint64_t k = 0; k < limit; ++k) {
@@ -352,7 +337,7 @@ void Debugger::inspect_eib() {
   }
   out_ << "\n packets " << s.packets.size() << "\n";
   for (const Packet& p : s.packets) {
-    out_ << "  #" << p.id << " " << bus_op(p.request.op) << " "
+    out_ << "  #" << p.id << " " << to_string(p.request.op) << " "
          << (p.request.spe == kMachineWide ? std::string("PPE")
                                            : "SPE" + std::to_string(p.request.spe))
          << " ea " << hex(p.request.ea, 8) << " " << p.request.bytes << " B  "
@@ -421,6 +406,7 @@ void Debugger::disasm(unsigned spe, std::uint32_t address, unsigned count) {
 }
 
 bool Debugger::command(const std::string& line) {
+  if (!attached_) attached_ = m_.add_observer(*this);
   std::istringstream stream(line);
   std::string name;
   stream >> name;
@@ -451,7 +437,7 @@ bool Debugger::command(const std::string& line) {
   } else if (name == "step-cycle" || name == "sc") {
     // Unlike run, this clocks an idle machine too.
     if (const auto n = arg(0, 1)) {
-      for (std::uint64_t k = 0; k < *n && m_.cycle() < max_cycles_; ++k) step();
+      for (std::uint64_t k = 0; k < *n && !at_max_cycles(); ++k) step();
       report_position();
     }
   } else if (name == "step-insn" || name == "si") {
@@ -460,7 +446,12 @@ bool Debugger::command(const std::string& line) {
     if (n && spe) {
       // Up to two instructions retire in a cycle, so this can pass the goal by one.
       const std::uint64_t goal = retired_[*spe] + *n;
-      while (retired_[*spe] < goal && !idle() && m_.cycle() < max_cycles_) {
+      while (retired_[*spe] < goal) {
+        if ((m_.spe(*spe).status & status::kRunning) == 0 && m_.pipeline(*spe).inflight.empty()) {
+          out_ << "SPE " << *spe << " is not running\n";
+          break;
+        }
+        if (at_max_cycles()) break;
         step();
         for (const CycleEvent& e : last_)
           if (e.kind == EventKind::InsnExecute && e.spe == *spe)
@@ -472,7 +463,7 @@ bool Debugger::command(const std::string& line) {
   } else if (name == "run" || name == "r") {
     if (const auto n = arg(0, ~std::uint64_t{0})) {
       const Halt why = run(*n);
-      if (why == Halt::MaxCycles) out_ << "reached --max-cycles\n";
+      if (why == Halt::MaxCycles) at_max_cycles();
       report_position();
     }
   } else if (name == "break" || name == "b") {
@@ -483,7 +474,10 @@ bool Debugger::command(const std::string& line) {
       out_ << "breakpoint at " << hex(*pc & kDefaultLslr & ~3u) << "\n";
     }
   } else if (name == "delete") {
-    if (const auto pc = arg(0, 0)) breakpoints_.erase(static_cast<std::uint32_t>(*pc) & kDefaultLslr & ~3u);
+    if (args.empty())
+      out_ << "usage: delete <pc>\n";
+    else if (const auto pc = arg(0, 0))
+      breakpoints_.erase(static_cast<std::uint32_t>(*pc) & kDefaultLslr & ~3u);
   } else if (name == "inspect-pipe") {
     if (const auto spe = spe_arg(0)) inspect_pipe(*spe);
   } else if (name == "inspect-ls") {

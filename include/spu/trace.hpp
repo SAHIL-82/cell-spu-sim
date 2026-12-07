@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "spu/observer.hpp"
+#include "spu/system.hpp"
 #include "spu/types.hpp"
 
 // Trace exporters (spu_trace). Both are observers: they only read events, so
@@ -20,6 +21,7 @@ std::string_view to_string(HintPhase phase);
 std::string_view to_string(FlushReason reason);
 std::string_view to_string(EibBlock block);
 std::string_view to_string(DmaPhase phase);
+std::string_view to_string(BusOp op);
 std::string_view to_string(WarningCode code);
 
 inline constexpr unsigned kJsonlSchemaVersion = 1;

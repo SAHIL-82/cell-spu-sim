@@ -15,7 +15,8 @@ namespace spu::cli {
 
 class Debugger final : public CycleObserver {
  public:
-  // The machine and stream must outlive the debugger. Attaches itself.
+  // The machine and stream must outlive the debugger. It starts observing at the
+  // first command, so that a batch run() builds no events on its account.
   Debugger(Machine& machine, std::ostream& out, std::uint64_t max_cycles);
 
   // Executes one command line. False after `quit`.
@@ -35,6 +36,7 @@ class Debugger final : public CycleObserver {
 
  private:
   void step();  // one cycle
+  bool at_max_cycles();  // and says so
   void report_position();
   void inspect_pipe(unsigned spe);
   void inspect_ls(unsigned spe);
@@ -49,6 +51,7 @@ class Debugger final : public CycleObserver {
   std::set<std::uint32_t> breakpoints_;
   std::vector<CycleEvent> last_;  // events of the last completed cycle
   bool in_cycle_ = false;
+  bool attached_ = false;
   std::array<std::uint64_t, kMaxSpes> retired_{};
   std::uint64_t mic_grants_ = 0;
   std::uint64_t first_cycle_ = 0;

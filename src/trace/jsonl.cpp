@@ -5,7 +5,6 @@
 #include <ostream>
 #include <string>
 
-#include "spu/system.hpp"
 #include "spu/trace.hpp"
 
 namespace spu {
@@ -20,12 +19,6 @@ struct Field {
   As as = As::Skip;
 };
 using Fields = std::array<Field, 4>;
-
-std::string_view bus_name(std::uint64_t op) {
-  static constexpr std::array<std::string_view, 8> names{
-      "none", "put", "get", "getllar", "putllc", "putlluc", "ppe_read", "ppe_write"};
-  return op < names.size() ? names[static_cast<std::size_t>(op)] : "unknown";
-}
 
 Fields fields(EventKind kind) {
   using E = EventKind;
@@ -60,7 +53,7 @@ Fields fields(EventKind kind) {
     case E::ReservationSet:
     case E::ReservationLost: return {x("line_ea")};
     case E::StatusChange: return {x("old"), x("new")};
-    case E::Warning: return {Field{"code", As::Warning}, x("a"), x("b"), x("c")};
+    case E::Warning: return {Field{"code", As::Warning}, x("detail0"), x("detail1"), x("detail2")};
     case E::SegmentLoad: return {x("address"), d("file_bytes"), d("mem_bytes"), d("index")};
     case E::PcSet: return {x("old"), x("new")};
     case E::InsnExecute: return {d("opcode"), x("next_pc"), x("status")};
@@ -144,7 +137,7 @@ void JsonlTraceWriter::on_event(const CycleEvent& e) {
       case As::Flush: append_name(s, to_string(static_cast<FlushReason>(v))); break;
       case As::Block: append_name(s, to_string(static_cast<EibBlock>(v))); break;
       case As::Phase: append_name(s, to_string(static_cast<DmaPhase>(v))); break;
-      case As::Bus: append_name(s, bus_name(v)); break;
+      case As::Bus: append_name(s, to_string(static_cast<BusOp>(v))); break;
       case As::Warning: append_name(s, to_string(static_cast<WarningCode>(v))); break;
     }
   }

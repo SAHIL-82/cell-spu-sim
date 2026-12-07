@@ -338,7 +338,7 @@ Delivered: `spu_trace` (JSONL and instruction traces, `TimingCollector` report),
 debugger, the umbrella header `spu/spu.hpp` (CMake target `spu::spu`), `spu_kernels`, and four
 microbenchmarks run from ELF images on `step_cycle()`. No change to `spu_core` or `spu_timing`.
 
-Tests: 279, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
+Tests: 281, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
 x86-64.
 
 ### Verified
