@@ -21,7 +21,7 @@ void register_permute(HandlerTable& table);  // shifts, rotates, shuffles, masks
 void register_loadstore(HandlerTable& table);
 void register_branch(HandlerTable& table);  // branches, compares-and-halt
 void register_control(HandlerTable& table);  // stop, sync, hints, SPRs, channels
-void register_float(HandlerTable& table);    // Phase 3
+void register_float(HandlerTable& table);    // floating point and the FPSCR
 
 // --- lane helpers ------------------------------------------------------------
 

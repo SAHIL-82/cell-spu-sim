@@ -46,6 +46,13 @@ class Fpscr {
       value_.b[i] = static_cast<std::uint8_t>(v.b[i] & mask.b[i]);
   }
 
+  // Sets sticky flags. Only an explicit write clears them.
+  void raise(const Vec128& bits) {
+    const Vec128 mask = implemented_mask();
+    for (unsigned i = 0; i < 16; ++i)
+      value_.b[i] = static_cast<std::uint8_t>(value_.b[i] | (bits.b[i] & mask.b[i]));
+  }
+
   friend bool operator==(const Fpscr&, const Fpscr&) = default;
 
  private:

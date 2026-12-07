@@ -21,6 +21,8 @@ struct ExecContext {
   std::uint32_t lslr = kDefaultLslr;
   std::uint32_t srr0 = 0;
   bool external_condition = false;  // SPU_RdEventStat count != 0 (bisled)
+  Profile profile = Profile::Cell;
+  Vec128 fpscr;  // rounding modes, and the value fscrrd returns
 };
 
 enum class MemOp : std::uint8_t { None, Load, Store };
@@ -42,6 +44,11 @@ struct ExecResult {
   std::uint8_t channel = 0;
   StopKind stop = StopKind::None;
   InterruptChange interrupts = InterruptChange::None;
+  // Sticky FPSCR bits to set, or with write_fpscr the whole new value (fscrwr).
+  Vec128 fpscr;
+  bool write_fpscr = false;
+  // cflts/cfltu: lanes (bit k = slot k) in the range hardware probes did not model.
+  std::uint8_t unmodeled_lanes = 0;
 };
 
 // Pure: depends only on its arguments.
@@ -62,13 +69,14 @@ struct StepOptions {
   CycleEventStream* events = nullptr;
   std::uint8_t spe_id = 0;
   ChannelInterface* channels = nullptr;  // without it, channel instructions are Unimplemented
+  Profile profile = Profile::Cell;       // gates the PowerXCell 8i instructions
 };
 
 enum class StepResult : std::uint8_t {
   Ok,
   Stopped,         // this instruction stopped the SPU (see SPEState::status)
   NotRunning,      // nothing was executed
-  Unimplemented,   // nothing changed: floating point (Phase 3) or channel (Phase 4)
+  Unimplemented,   // nothing changed: channel instruction (Phase 4)
   ChannelBlocked,  // nothing changed: retry later
 };
 

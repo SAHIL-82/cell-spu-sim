@@ -77,6 +77,8 @@ StepResult step_insn(SPEState& spe, const StepOptions& options) {
   context.pc = pc;
   context.lslr = lslr;
   context.srr0 = spe.srr0;
+  context.profile = options.profile;
+  context.fpscr = spe.fpscr.value();
   context.external_condition = options.channels != nullptr
                                    ? options.channels->count(spe, 0) != 0
                                    : spe.events.count;
@@ -132,6 +134,25 @@ StepResult step_insn(SPEState& spe, const StepOptions& options) {
     spe.gpr[d.rt] = r.rt;
     emit(Component::RegFile, EventKind::RegWrite,
          {old.u64(0), old.u64(1), r.rt.u64(0), r.rt.u64(1)}, d.rt);
+  }
+
+  {
+    const Vec128 old = spe.fpscr.value();
+    if (r.write_fpscr)
+      spe.fpscr.write(r.fpscr);
+    else
+      spe.fpscr.raise(r.fpscr);
+    const Vec128& now = spe.fpscr.value();
+    if (now != old)
+      emit(Component::RegFile, EventKind::FpscrChange,
+           {old.u64(0), old.u64(1), now.u64(0), now.u64(1)});
+  }
+
+  if (r.unmodeled_lanes != 0) {
+    emit(Component::Diag, EventKind::Warning,
+         {static_cast<std::uint64_t>(WarningCode::ConvertUnmodeled),
+          static_cast<std::uint64_t>(d.op), r.unmodeled_lanes,
+          static_cast<std::uint64_t>(d.imm)});
   }
 
   if (r.interrupts == InterruptChange::Undefined) {

@@ -1,6 +1,6 @@
 # Architecture
 
-Status: approved; Phase 2 complete (see `PROGRESS.md`).
+Status: approved; Phase 3 complete (see `PROGRESS.md`).
 
 ## 1. Targets and layout
 
@@ -11,7 +11,7 @@ src/core/             spu_core    (Layer 1)
   local_store, elf_loader   (Vec128 and SPEState are header-only)
   isa/                decoder (holds the table), disassembler (the test encoder is spu/encoder.hpp)
   exec/               execute, step, integer, permute, loadstore, branch, control, float
-  softfloat/          f32_ext, estimate (frest/frsqest/fi), convert, f64, fpscr
+  softfloat/          f32_ext, estimate (frest/frsqest/fi), convert, f64 (FPSCR layout in the header)
   channel/            channels, events, decrementer, mailboxes, mmio, isolation
   mfc/                command queues, ordering, lists, atomics
 src/timing/           spu_timing  (Layer 2)

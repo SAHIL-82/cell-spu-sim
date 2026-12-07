@@ -167,19 +167,13 @@ TEST(OperandMetadata, SelectedInstructions) {
   check(i_nop, false, false, false, false, false);
 }
 
-// Exactly the Phase 3 instructions are unimplemented in execute().
-TEST(Execute, OnlyFloatingPointIsUnimplemented) {
-  const std::set<std::string> fp{
-      "fa",    "fs",     "fm",    "fma",    "fms",   "fnms",   "fi",     "frest",  "frsqest",
-      "fceq",  "fcmeq",  "fcgt",  "fcmgt",  "dfa",   "dfs",    "dfm",    "dfma",   "dfms",
-      "dfnms", "dfnma",  "dfceq", "dfcmeq", "dfcgt", "dfcmgt", "dftsv",  "fesd",   "frds",
-      "cflts", "cfltu",  "csflt", "cuflt",  "fscrrd", "fscrwr"};
-  ASSERT_EQ(fp.size(), 33u);
+// Every instruction has a handler; channel instructions need an interface at
+// step level (Phase 4).
+TEST(Execute, EveryInstructionHasAHandler) {
   for (std::size_t i = 0; i < kOpcodeCount; ++i) {
     const InsnInfo& info = insn_info(static_cast<Opcode>(i));
     const DecodedInsn d = decode(static_cast<std::uint32_t>(info.opcode11) << 21);
-    const ExecResult r = execute(d, Operands{}, ExecContext{});
-    EXPECT_EQ(r.unimplemented, fp.contains(std::string(info.mnemonic))) << info.mnemonic;
+    EXPECT_FALSE(execute(d, Operands{}, ExecContext{}).unimplemented) << info.mnemonic;
   }
 }
 
@@ -205,15 +199,14 @@ TEST(OperandMetadata, ResultDependsOnExactlyTheListedOperands) {
   };
   const auto same = [](const ExecResult& a, const ExecResult& b) {
     return a.rt == b.rt && a.next_pc == b.next_pc && a.address == b.address && a.stop == b.stop &&
-           a.branch_taken == b.branch_taken && a.mem == b.mem;
+           a.branch_taken == b.branch_taken && a.mem == b.mem && a.fpscr == b.fpscr;
   };
 
   for (std::size_t i = 0; i < kOpcodeCount; ++i) {
     const auto op = static_cast<Opcode>(i);
     const InsnInfo& info = insn_info(op);
     DecodedInsn d = decode(static_cast<std::uint32_t>(info.opcode11) << 21);
-    if (execute(d, Operands{}, ExecContext{}).unimplemented) continue;
-    // These list a register that has no functional effect: iret ignores RA
+        // These list a register that has no functional effect: iret ignores RA
     // (spec); stopd, hbr and mtspr read only for issue timing.
     const bool timing_only = op == Opcode::i_iret || op == Opcode::i_stopd ||
                              op == Opcode::i_hbr || op == Opcode::i_mtspr;
@@ -230,6 +223,7 @@ TEST(OperandMetadata, ResultDependsOnExactlyTheListedOperands) {
         ExecContext context;
         context.pc = 0x100;
         context.external_condition = true;
+        context.profile = Profile::CellEdp;
         d.imm = trial % 2 == 0 ? 5 : -5;  // right shifts take negative counts
         changed = !same(execute(d, x, context), execute(d, y, context));
       }

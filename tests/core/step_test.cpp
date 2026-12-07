@@ -81,9 +81,26 @@ TEST(NoEffect, HintsSyncsAndSpecialRegisters) {
   EXPECT_EQ(h.spe.gpr[5], Vec128{});
 }
 
-TEST(Unimplemented, FloatingPointAndUnattachedChannelsChangeNothing) {
-  for (const std::uint32_t word : {enc::rr(i_fa, 1, 2, 3), enc::rrr(i_fma, 1, 2, 3, 4),
-                                   enc::rr(i_rdch, 1, 3), enc::rr(i_wrch, 1, 3),
+// ISA: stop and stopd set PC <- PC + 4 & LSLR, so a host that restarts the SPU
+// after servicing a stop continues at the next word.
+TEST(Stop, ResumesAtTheNextWord) {
+  for (const std::uint32_t word : {enc::opcode_word(i_stop) | 0x2101u, enc::rr(i_stopd, 0, 0, 0)}) {
+    Harness h;
+    EXPECT_EQ(h.step(word), StepResult::Stopped);
+    EXPECT_EQ(h.spe.pc, kPc + 4);
+    put_word(h.spe, kPc + 4, enc::ri16(i_il, 7, 42));
+    start(h.spe);
+    EXPECT_EQ(step_insn(h.spe), StepResult::Ok);
+    EXPECT_EQ(h.spe.gpr[7], splat32(42));
+
+    Harness top;  // wraps through LSLR
+    EXPECT_EQ(top.step(word, kDefaultLslr - 3), StepResult::Stopped);
+    EXPECT_EQ(top.spe.pc, 0u);
+  }
+}
+
+TEST(Unimplemented, UnattachedChannelsChangeNothing) {
+  for (const std::uint32_t word : {enc::rr(i_rdch, 1, 3), enc::rr(i_wrch, 1, 3),
                                    enc::rr(i_rchcnt, 1, 3)}) {
     Harness h;
     h.spe.gpr[1] = splat32(9);

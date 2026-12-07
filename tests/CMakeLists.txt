@@ -28,7 +28,9 @@ spu_add_test(core_tests
   core/integer_test.cpp
   core/permute_test.cpp
   core/loadstore_branch_test.cpp
-  core/step_test.cpp)
+  core/step_test.cpp
+  core/float_single_test.cpp
+  core/float_double_test.cpp)
 target_include_directories(core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 spu_add_test(timing_tests timing/machine_test.cpp)
 target_link_libraries(timing_tests PRIVATE spu_timing)

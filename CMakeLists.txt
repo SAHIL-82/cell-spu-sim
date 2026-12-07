@@ -24,6 +24,7 @@ target_compile_options(spu_warnings INTERFACE
 
 include(cmake/GenerateIsa.cmake)
 spu_generate_isa(${PROJECT_SOURCE_DIR}/references ${PROJECT_BINARY_DIR}/generated)
+spu_generate_estimates(${PROJECT_SOURCE_DIR}/references ${PROJECT_BINARY_DIR}/generated)
 
 add_subdirectory(src/core)
 add_subdirectory(src/timing)

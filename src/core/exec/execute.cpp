@@ -21,7 +21,10 @@ ExecResult execute(const DecodedInsn& insn, const Operands& operands, const Exec
 
   ExecResult result;
   result.next_pc = (context.pc + 4) & context.lslr & ~3u;
-  if (insn.op == Opcode::Invalid) {
+  // Instructions a profile does not support (ref: opcodes.tsv "N/S") are invalid.
+  if (insn.op == Opcode::Invalid ||
+      (context.profile == Profile::Cell &&
+       insn_info(insn.op).cell_latency == kLatencyUnsupported)) {
     result.next_pc = context.pc;  // assumed: PC stays on the faulting word
     result.stop = StopKind::InvalidInstruction;
     return result;

@@ -17,6 +17,7 @@ numbers only. binutils and GCC are GPLv3, RPCS3 and Linux are GPLv2.
 | RP2 | RPCS3 `rpcs3/Emu/Cell/SPUInterpreter.cpp` (`stopd` signal 0x3FFF; RRR field cross-check) | `22cd02d67cdb`; `dc90cefd6d6101cb` |
 | BU2 | binutils `opcodes/spu-dis.c` (disassembly syntax) | `cdf65c83b377`; `277b8618061fa0d5` |
 | EL | binutils `include/elf/{common.h,spu.h}` (`EM_SPU` = 23, `PF_OVERLAY` = 1 << 27) | files `50604a5f380e8deb`, `3d19c59de572eac2` |
+| FPU | Mueller et al., "The Vector Floating-Point Unit in a Synergistic Processor Element of a CELL Processor", ARITH-17 (2005), <https://www.acsel-lab.com/arithmetic/arith17/papers/ARITH17_Mueller.pdf> | `8b30c2b0ec1e5a8f` |
 
 The `revision` of BU is the repository head at retrieval time; the file hash identifies the content.
 
@@ -64,6 +65,13 @@ BU names the 4:10 field `C` and the 25:31 field `T`.
 5. **Channel retry (not in the PDF).** PH B-1 note 4: a second `rdch`/`wrch`/`rchcnt` to the same
    channel (or among the event status/mask/ack channels) within 5 cycles is retried with a flush.
    Decided: modeled in Phase 5 as a 5-cycle retry plus pipeline flush.
+6. **Double precision.** The PDF describes full IEEE NaN and denormal support. FPU section 3.2:
+   the SPE's DP unit treats denormal operands as zero (denormal results are IEEE) and never
+   propagates a NaN operand; it produces a generic NaN. ISA 9.2 allows both. Decided (2026-12-07):
+   follow FPU on both profiles. The paper describes Cell/B.E.; for PowerXCell 8i it is assumed.
+7. **`1/0`.** The PDF says reciprocal estimation of zero gives `0x7FFFFFFF`. In ISA p. 215 that is
+   the result of the `frest`, `fi`, Newton-Raphson sequence, not of `frest`, whose result is the
+   base-and-step word from the table.
 
 ## Latencies
 

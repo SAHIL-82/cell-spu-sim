@@ -39,7 +39,8 @@ enum class EventKind : std::uint8_t {
   InsnExecute,  // flags = kInsn*; args = {Opcode, next PC, status after}
   MemRead,      // args = {LS address, data hi, data lo}
   MemWrite,     // args = {LS address, data hi, data lo}
-  InterruptEnable  // args = {old, new}
+  InterruptEnable,  // args = {old, new}
+  FpscrChange       // args = {old hi, old lo, new hi, new lo}
 };
 
 // InsnExecute flags. A taken branch's target is the next PC.
@@ -48,7 +49,10 @@ inline constexpr std::uint16_t kInsnBranchTaken = 2;
 
 enum class WarningCode : std::uint8_t {
   Unimplemented,     // detail = Opcode
-  BothInterruptBits  // an indirect branch with D and E set
+  BothInterruptBits,  // an indirect branch with D and E set
+  // cflts/cfltu with I8 <= 14 and a shift of 264 or more: retail hardware leaves
+  // its saturating path (ref: project spec). args = {code, Opcode, lane mask, I8}
+  ConvertUnmodeled
 };
 
 enum class StallReason : std::uint8_t {

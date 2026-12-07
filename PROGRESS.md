@@ -5,7 +5,7 @@
 | 0 Scaffold and references | **done** (2026-12-07) |
 | 1 State, vectors, Local Store, ELF, event stream | **done** (2026-12-07) |
 | 2 Decoder and integer semantics | **done** (2026-12-07) |
-| 3 Soft-float | not started |
+| 3 Soft-float | **done** (2026-12-07) |
 | 4 Channels, MFC, isolation | not started |
 | 5 SPU timing | not started |
 | 6 Multi-SPE, EIB, MIC | not started |
@@ -117,6 +117,57 @@ Tests: 116, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan) and as x8
 - No differential run against RPCS3 or hardware yet; only the event records for one exist.
 - Profile gating (the five PowerXCell-only compares) arrives with the floating point in Phase 3.
 - Interrupts are not delivered: only the enable state and `iret` exist (Phase 4).
+
+## Phase 3
+
+Delivered: integer-only floating point in `src/core/softfloat/` (extended-range single, estimates
+and `fi`, scaled conversions, IEEE double), all 33 FP instructions, the 128-bit FPSCR, and profile
+gating of the five PowerXCell 8i compares. `StepOptions::profile` selects it; `Machine` passes its
+own. New events: `FpscrChange`, warning `ConvertUnmodeled`. Only `rdch`, `wrch` and `rchcnt` still
+need an interface (Phase 4).
+
+Tests: 151, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan) and as x86-64 under Rosetta
+(ASan+UBSan). Still not built on Linux.
+
+### Verified
+
+- Single `fa fs fm fma fms fnms`: values and OVF/UNF/DIFF against a wide fixed-point model
+  (`tests/support/exact_model.hpp`) on boundary operands.
+- Double `dfa dfs dfm dfma dfms`: values and flags against the same kind of model in all four
+  rounding modes (finite operands); nearest mode also against the host FPU.
+- ISA code sequences on sampled inputs: reciprocal and reciprocal root meet the 1 ulp bound; the
+  zero-input statements of ISA p. 215-218, including the `0x000ff53c` denormal split, hold.
+- `stop` and `stopd` resume at `PC + 4 & LSLR`.
+
+### Edge cases
+
+- Single overflow is judged before rounding: `Smax` plus anything sets OVF although the truncated
+  value is `Smax`.
+- The fused product is exact, so `Smin - Smin*Smin` underflows to +0.
+- `frest` of zero is not `0x7FFFFFFF`; the ISA sequence that follows it saturates to that value.
+  `frest` keeps the sign, so the sequence on `-0` gives `0xFFFFFFFF`.
+- `fi` renormalizes when the interpolated significand drops below 1 (no table output does).
+- Double underflow is tiny-before-rounding and inexact; an exact denormal result sets no flag.
+- `dfnma`/`dfnms` negate after rounding, and never negate a NaN.
+- `fesd` reads, and `frds` writes, the left word of each doubleword.
+
+### Assumed behaviour
+
+- DP denormal operands and default NaN on PowerXCell 8i (see `references/PROVENANCE.md`).
+- A flushed denormal sets DENORM, not also INV; the DP compares flush and set it too.
+- Any NaN operand sets the NaN flag, even one equal to the default NaN. Infinity times zero sets INV
+  even with a NaN addend.
+- DIFF for `fi` counts both of its operand words, read as single-precision values.
+- Conversion scales outside 0..127 (undefined in the ISA) use the same arithmetic.
+- `cflts`/`cfltu` in the unmodeled hardware range return the ISA's saturated value, with a warning,
+  on both profiles.
+
+### Limits
+
+- Nothing has been compared with hardware or RPCS3. The ISA allows implementations to differ.
+- The estimate tables still have one source (RPCS3).
+- The unmodeled conversion range comes from the project spec's account of third-party probes; the
+  probes themselves were not retrieved.
 
 ## Phase 5 notes
 
