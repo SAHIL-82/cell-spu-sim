@@ -117,6 +117,9 @@ void mfc_purge(System& system, unsigned index) {
   mfc.queue = {};
   mfc.proxy_queue = {};
   mfc.atomic = {};
+  mfc.atomic_issued = false;
+  mfc.outstanding = 0;
+  ++system.spes[index].mfc_epoch;
   mfc.staged = {};
   mfc.proxy_staged = {};
   mfc.proxy_step = 0;

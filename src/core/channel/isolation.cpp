@@ -22,6 +22,7 @@ void erase(SPEState& spe) {
   spe.events = {};
   spe.decrementer = {};
   spe.mfc = {};
+  ++spe.mfc_epoch;
   spe.reservation = {};
 }
 

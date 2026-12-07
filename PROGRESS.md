@@ -8,7 +8,7 @@
 | 3 Soft-float | **done** (2026-12-07) |
 | 4 Channels, MFC, isolation | **done** (2026-12-07) |
 | 5 SPU timing | **done** (2026-12-07), reviewed |
-| 6 Multi-SPE, EIB, MIC | not started |
+| 6 Multi-SPE, EIB, MIC | **done** (2026-12-07) |
 | 7 CLI and end-to-end | not started |
 
 ## Phase 0
@@ -285,3 +285,49 @@ All reference tables were regenerated from the pinned sources and are byte-ident
   mispredict variant, the 3-cycle minimum instruction runout, ECC activity, the early-silicon
   `hbr` bug.
 - `step_insn` is refused while instructions are in flight.
+
+## Phase 6
+
+Delivered: the 4-ring EIB and the MIC (`src/timing/eib.cpp`, `mic.cpp`), replacing the Phase 4
+instant transport. 1-8 SPEs, their MFCs and the interconnect run from `Machine::step_cycle()`; there
+are no host threads. Timed PPE traffic (`ppe_put`, `ppe_get`). `CycleSnapshot` holds every packet
+and arbiter. New events: `EibCommand`, `EibGrant`, `EibDeny`, `EibHop`, `EibDelivered`, `MicQueued`,
+`MicGrant`, `MicWait`, `MicDone`, `SnoopInvalidate`.
+
+Tests: 267, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
+x86-64.
+
+Nine Phase 4/5 tests relied on data moving in the step that sent it; they now wait for completion,
+with the same behavioural assertions.
+
+### Verified
+
+- Ring positions against `eib_ring.tsv`; shortest-way routing for all SPE pairs; overlap, 3-flow
+  and start-interval rules replayed from the grant events.
+- 80 cycles at one hop, +2 per hop; one command per ring cycle.
+- DMA takes the LS 1 cycle in 16 one way, 1 in 8 both ways, at the full rate, while straight-line
+  code never starves for instructions.
+- MIC: 8 SPEs and the PPE saturate, never above, one slot per 16 cycles.
+- Contended `getllar`/`putllc` counter exact for 1-8 SPEs, with `Lr` from cross-SPE snoops.
+- Two 8-SPE runs give identical event streams and snapshots; an unobserved run the same snapshot
+  and cycle count.
+
+### Assumed behaviour
+
+- 62 command and snoop stages; one command grant per ring cycle, round-robin.
+- Data arbitration: MIC first, then longest waiting. A transfer holds its segments until its last
+  beat arrives. Short transfers take a full 8-beat packet and a full MIC slot.
+- 16 requests in flight per MFC and for the PPE; 2 send buffers per SPE.
+- Sends are read ahead of arrivals; arrived data waits for a slot that does not delay a read.
+- Atomics take effect at the end of the command stages. `getllar` from memory pays the full DRAM
+  latency; an atomic store takes a MIC slot but no DRAM stages.
+- Multisource sync waits for the transfers into the SPE already on the bus.
+- A transfer to the SPE's own alias takes a ring slot with zero hops.
+
+### Limits
+
+- Nothing compared with hardware; no measured bandwidth or latency curves were reproduced.
+- Not modeled: the SPU's atomic cache and the PPE's caches (so lock-line latency is pessimistic),
+  FlexIO/IOIF traffic and its bandwidth, XDR banks, refresh and read/write turnaround, resource
+  allocation tokens, MFC classes, TLB.
+- `read_storage`, `write_storage` and MMIO still act at once, outside the bus.

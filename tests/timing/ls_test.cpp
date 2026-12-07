@@ -97,8 +97,9 @@ TEST(Arbiter, HbrpLeavesRoomForThePrefetch) {
 
 TEST(Arbiter, DmaBeatsLoadsAndFetches) {
   Clock c;
-  c.code(0, loads(64, 8));
-  c.dma(mfc::kPut, 0x10000, 0, 16 * 1024);
+  c.code(0, loads(1024, 8));
+  // Through the SPE's own alias, so the data crosses the LS port both ways.
+  c.dma(mfc::kPut, 0x10000, c.m.ls_alias(0) + 0x20000, 16 * 1024);
   c.go();
   std::size_t loads_lost = 0, fetches_lost = 0;
   for (const CycleEvent& e : c.log.events) {

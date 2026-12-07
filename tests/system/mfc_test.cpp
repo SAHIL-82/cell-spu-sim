@@ -12,15 +12,17 @@ TEST(MfcOpcodes, ExactlyTheReferenceTableIsValid) {
   for (unsigned op = 0; op < 256; ++op) EXPECT_EQ(mfc_opcode_valid(op), expected[op]) << op;
 }
 
-TEST(Dma, GetAndPutMoveDataOnePacketPerStep) {
+TEST(Dma, UnrollsOnePacketPerStepUpToTheOutstandingLimit) {
   Rig r;
   const auto data = pattern(16384);
   r.poke(0x10000, data);
   r.dma(mfc::kGet, 0x2000, 0x10000, 16384);
-  r.steps(1 + 127);  // one check, then 127 of 128 packets
+  r.steps(1 + 5);  // one check, then one request per step
+  EXPECT_EQ(r.spe().mfc.outstanding, 5u);
+  r.steps(100);
+  EXPECT_EQ(r.spe().mfc.outstanding, 16u);
   EXPECT_FALSE(r.idle());
-  r.steps(1);
-  EXPECT_TRUE(r.idle());
+  r.drain();
   EXPECT_EQ(r.ls(0x2000, 16384), data);
   r.dma(mfc::kPut, 0x2000, 0x20000, 16384);
   r.drain();
@@ -92,7 +94,7 @@ TEST(Dma, CommandChannelBlocksAtSixteenAndQvFiresWhenASlotFrees) {
   EXPECT_EQ(r.cnt(21), 0u);
   EXPECT_EQ(r.wr(21, mfc::kGet), ChannelStatus::Blocked);
   EXPECT_EQ(r.spe().events.pending & 0x8, 0u);
-  r.steps(32);
+  r.steps(1000);
   EXPECT_NE(r.spe().events.pending & 0x8, 0u);
   r.drain();
   EXPECT_EQ(r.cnt(21), 16u);
@@ -164,7 +166,8 @@ TEST(TagStatus, ImmediateAnyAndAll) {
   EXPECT_NE(r.spe().events.pending & 1, 0u);  // Tg
   r.wr(23, 1);                                // any
   EXPECT_EQ(r.cnt(24), 0u);
-  r.steps(4);
+  // The 16-byte get is back after one memory access; the 1 KB one is not.
+  r.steps(640);
   EXPECT_EQ(r.rd(24), 0x2u);
   r.wr(23, 2);  // all
   EXPECT_EQ(r.cnt(24), 0u);
@@ -212,14 +215,14 @@ TEST(List, StallAndNotifyPausesUntilAcknowledged) {
   r.ls_w(0x80, be32({0x80000010, 0x1000, 16, 0x1010, 0x80000010, 0x1020}));
   r.dma(mfc::kGetl, 0x4000, 0x80, 24, 9);
   r.dma(mfc::kGetf, 0x5000, 0x1000, 16, 9);
-  r.steps(50);
+  r.steps(3000);
   EXPECT_EQ(r.spe().mfc.queue.size(), 2u);
   EXPECT_EQ(r.ls(0x4010, 16), std::vector<std::uint8_t>(16));
   EXPECT_NE(r.spe().events.pending & 0x2, 0u);  // Sn
   EXPECT_EQ(r.rd(25), 1u << 9);
   EXPECT_TRUE(r.blocks(25));
   r.wr(26, 8);  // not stalled: no effect
-  r.steps(10);
+  r.steps(1000);
   EXPECT_EQ(r.spe().mfc.queue.size(), 2u);
   // Software may rewrite elements after the stall before resuming.
   r.ls_w(0x8C, be32({0x1020}));
@@ -303,19 +306,19 @@ TEST(Atomic, LockLineSequence) {
   EXPECT_TRUE(r.blocks(27));
   r.dma(mfc::kGetllar, 0x200, 0x1000, 128);
   EXPECT_EQ(r.cnt(21), 15u);  // uses a queue slot
-  r.steps(1);
+  r.drain();
   EXPECT_EQ(r.rd(27), 4u);  // G
   EXPECT_EQ(r.ls(0x200, 128), pattern(128));
   r.ls_w(0x200, pattern(128, 9));
   r.dma(mfc::kPutllc, 0x200, 0x1000, 128);
-  r.steps(1);
+  r.drain();
   EXPECT_EQ(r.rd(27), 0u);
   EXPECT_EQ(r.peek(0x1000, 128), pattern(128, 9));
   r.dma(mfc::kPutllc, 0x200, 0x1000, 128);  // reservation consumed
-  r.steps(1);
+  r.drain();
   EXPECT_EQ(r.rd(27), 1u);
   r.dma(mfc::kPutlluc, 0x200, 0x1080, 128);
-  r.steps(1);
+  r.drain();
   EXPECT_EQ(r.rd(27), 2u);  // U
   EXPECT_EQ(r.peek(0x1080, 128), pattern(128, 9));
   EXPECT_EQ(r.spe().events.pending & 0x400, 0u);  // no local action raises Lr
@@ -324,10 +327,10 @@ TEST(Atomic, LockLineSequence) {
 TEST(Atomic, LocalActionsDropTheReservationWithoutLr) {
   Rig r;
   r.dma(mfc::kGetllar, 0, 0x1000, 128);
-  r.steps(1);
+  r.drain();
   r.rd(27);
   r.dma(mfc::kGetllar, 0, 0x2000, 128);
-  r.steps(1);
+  r.drain();
   EXPECT_EQ(r.spe().reservation.ea, 0x2000u);
   r.dma(mfc::kPut, 0, 0x2010, 16);
   r.drain();
@@ -338,13 +341,13 @@ TEST(Atomic, LocalActionsDropTheReservationWithoutLr) {
 TEST(Atomic, ContendingSpesOnlyOneStoreSucceeds) {
   Rig r(4);
   for (unsigned i = 0; i < 4; ++i) r.dma(mfc::kGetllar, 0, 0x1000, 128, 0, i);
-  r.steps(1);
+  for (unsigned i = 0; i < 4; ++i) r.drain(i);
   for (unsigned i = 0; i < 4; ++i) {
     EXPECT_EQ(r.rd(27, i), 4u);
     r.ls_w(0, std::vector<std::uint8_t>(128, static_cast<std::uint8_t>(i + 1)), i);
     r.dma(mfc::kPutllc, 0, 0x1000, 128, 0, i);
   }
-  r.steps(1);
+  for (unsigned i = 0; i < 4; ++i) r.drain(i);
   for (unsigned i = 0; i < 4; ++i) {
     EXPECT_EQ(r.rd(27, i), i == 0 ? 0u : 1u) << i;
     EXPECT_EQ(r.spe(i).events.pending & 0x400, i == 0 ? 0u : 0x400u) << i;
@@ -356,7 +359,7 @@ TEST(Atomic, AnyOutsideWriteToTheLineRaisesLr) {
   for (const unsigned source : {0u, 1u, 2u}) {
     Rig r(2);
     r.dma(mfc::kGetllar, 0, 0x1000, 128, 0, 0);
-    r.steps(1);
+    r.drain(0);
     r.wr(1, 0x400, 0);
     if (source == 0) r.poke(0x107F, {1});                         // the PPE
     if (source == 1) r.dma(mfc::kPut, 0, 0x1040, 16, 0, 1);       // a DMA put
@@ -367,7 +370,7 @@ TEST(Atomic, AnyOutsideWriteToTheLineRaisesLr) {
   }
   Rig r;
   r.dma(mfc::kGetllar, 0, 0x1000, 128);
-  r.steps(1);
+  r.drain();
   r.poke(0x1080, {1});  // the next line
   EXPECT_TRUE(r.spe().reservation.valid);
 }

@@ -1,9 +1,13 @@
 // The MFC state machine: command checks, ordering, transfers, lists and atomic
 // lock-line commands (spec: CBEA v1.02 chapter 7; ref: mfc_commands.tsv).
 //
+// Data does not move here: the MFC unrolls commands into bus requests, and the
+// interconnect (spu_timing) calls back when each one's data is read, written
+// and delivered.
+//
 // assumed: one action per MFC per step; eligible commands are served in
-// round-robin order of enqueue; a packet never crosses a 128-byte boundary of
-// the effective address. Phase 6 replaces this transport with the EIB.
+// round-robin order of enqueue; a request never crosses a 128-byte boundary of
+// the effective address.
 #include <algorithm>
 #include <array>
 
@@ -38,10 +42,11 @@ constexpr bool has_fence(std::uint16_t op) {
 }
 
 template <class Queue>
-bool eligible(const Queue& q, std::size_t i) {
+bool eligible(const Queue& q, std::size_t i, bool ls_ready, bool can_send) {
   const MfcEntry& e = q.at(i);
-  if (e.stage == MfcStage::StallNotify) return false;
-  if (e.stage != MfcStage::Queued) return true;
+  if (e.stage == MfcStage::StallNotify || e.stage == MfcStage::Drain) return false;
+  if (e.stage == MfcStage::ListFetch) return ls_ready || e.list_left == 0;
+  if (e.stage == MfcStage::Transfer) return can_send;
   const std::uint16_t op = e.cmd.opcode;
   for (std::size_t j = 0; j < i; ++j) {
     const MfcCommand& p = q.at(j).cmd;
@@ -85,7 +90,7 @@ struct Mfc {
   unsigned index;
   SPEState& spe;
   Tracer trace;
-  MfcLsAccess access{};
+  MfcStepResult out{};
 
   void fault(MfcFault code, const MfcCommand& cmd, bool proxy) {
     MfcState& m = spe.mfc;
@@ -98,69 +103,41 @@ struct Mfc {
           {static_cast<std::uint64_t>(code), cmd.opcode, 0, 0}, cmd.id);
   }
 
-  // The Local Store side of a transfer. A proxy command is an outside agent, so
-  // it cannot reach an isolated area.
-  std::size_t closed(std::uint32_t lsa, std::size_t size, bool proxy) const {
-    if (!proxy || spe.isolation == IsolationPhase::Normal) return 0;
-    const std::uint32_t a = lsa & spe.ls.lslr();
-    const std::uint32_t open = system.config.isolation_open_base;
-    return a >= open ? 0 : std::min<std::size_t>(size, open - a);
+  BusRequest request(BusOp op, const MfcCommand& c, std::uint64_t ea, std::uint32_t lsa,
+                     std::uint32_t bytes, bool proxy) const {
+    return {op,   static_cast<std::uint8_t>(index), proxy, c.opcode, c.id, spe.mfc_epoch,
+            ea,   lsa,                              bytes};
   }
 
-  bool move(bool get, std::uint64_t ea, std::uint32_t lsa, std::uint32_t size, bool proxy) {
-    access = {lsa & spe.ls.lslr(), size, get};
-    std::array<std::uint8_t, kLsLineBytes> buffer{};
-    const std::span<std::uint8_t> data(buffer.data(), size);
-    const std::size_t skip = closed(lsa, size, proxy);
-    if (skip != 0)
-      trace(Component::Iso, EventKind::IsoBlocked, {lsa, skip, get ? 1u : 0u, 0});
-    if (get) {
-      if (!storage_read(system, index, ea, data)) return false;
-      spe.ls.write_bytes(lsa + static_cast<std::uint32_t>(skip), data.subspan(skip));
-      return true;
-    }
-    spe.ls.read_bytes(lsa + static_cast<std::uint32_t>(skip), data.subspan(skip));
-    return storage_write(system, index, ea, data);
-  }
-
-  void atomic() {
+  // Sends an immediate atomic command. False if it must wait for the LS port.
+  bool atomic(const MfcPorts& ports) {
     const MfcCommand cmd = spe.mfc.atomic.at(0);
     if (!mfc_opcode_valid(cmd.opcode) || cmd.tag > 31) {
       fault(MfcFault::InvalidCommand, cmd, false);
-      return;
+      return true;
     }
+    const bool put = cmd.opcode != kGetllar;
+    if (put && !ports.ls_ready) return false;
     // assumed: the low 7 bits of both addresses are ignored.
     const std::uint64_t ea =
         ((std::uint64_t{cmd.eah} << 32) | cmd.eal) & ~std::uint64_t{kLsLineBytes - 1};
     const std::uint32_t lsa = cmd.lsa & ~(kLsLineBytes - 1);
-    Reservation& r = spe.reservation;
-    std::array<std::uint8_t, kLsLineBytes> line{};
-    std::uint32_t status = 0;
-    if (cmd.opcode == kGetllar) {
-      if (!storage_read(system, index, ea, line)) return fault(MfcFault::Storage, cmd, false);
-      if (r.valid && r.ea != ea) trace(Component::Mfc, EventKind::ReservationLost, {r.ea, 0, 0, 0});
-      spe.ls.write_bytes(lsa, line);
-      access = {lsa & spe.ls.lslr(), kLsLineBytes, true};
-      r = {true, ea, line};
-      trace(Component::Mfc, EventKind::ReservationSet, {ea, 0, 0, 0});
-      status = 4;  // G
-    } else {
-      const bool conditional = cmd.opcode == kPutllc;
-      const bool store = !conditional || (r.valid && r.ea == ea);
-      status = conditional ? (store ? 0u : 1u) : 2u;  // S, or U
-      // The command consumes the reservation, whether or not it stores.
-      if (r.valid) trace(Component::Mfc, EventKind::ReservationLost, {r.ea, 0, 0, 0});
-      r = {};
-      if (store) {
-        spe.ls.read_bytes(lsa, line);
-        access = {lsa & spe.ls.lslr(), kLsLineBytes, false};
-        if (!storage_write(system, index, ea, line)) return fault(MfcFault::Storage, cmd, false);
-      }
+    const StorageRegion region = storage_locate(system, ea, kLsLineBytes).region;
+    if (region != StorageRegion::Ram && region != StorageRegion::Ls) {
+      fault(MfcFault::Storage, cmd, false);
+      return true;
     }
-    detail::trace_dma(trace, DmaPhase::Complete, cmd, ea, lsa, kLsLineBytes, false);
-    spe.mfc.atomic = {};
-    spe.mfc.atomic_status = {{status}, 1};
-    queue_freed(detail::mfc_queue_free(spe.mfc) == 1);
+    const BusOp op = !put                  ? BusOp::Getllar
+                     : cmd.opcode == kPutllc ? BusOp::Putllc
+                                             : BusOp::Putlluc;
+    out.request = request(op, cmd, ea, lsa, kLsLineBytes, false);
+    if (put) {
+      spe.ls.read_bytes(lsa, out.data);
+      out.ls = {lsa & spe.ls.lslr(), kLsLineBytes, false};
+    }
+    spe.mfc.atomic_issued = true;
+    detail::trace_dma(trace, DmaPhase::Packet, cmd, ea, lsa, kLsLineBytes, false);
+    return true;
   }
 
   void queue_freed(bool was_full) {
@@ -217,10 +194,10 @@ struct Mfc {
         return;
       }
       case MfcStage::ListFetch: {
-        if (e.list_left == 0) return complete(q, i, proxy);
+        if (e.list_left == 0) return settle(q, i, proxy);
         std::array<std::uint8_t, 8> raw{};
         spe.ls.read_bytes(e.list_addr, raw);
-        access = {e.list_addr & spe.ls.lslr(), 8, false};
+        out.ls = {e.list_addr & spe.ls.lslr(), 8, false};
         std::uint32_t head = 0, leal = 0;
         for (unsigned k = 0; k < 4; ++k) head = (head << 8) | raw[k];
         for (unsigned k = 4; k < 8; ++k) leal = (leal << 8) | raw[k];
@@ -241,7 +218,7 @@ struct Mfc {
         e.list_left -= 8;
         detail::trace_dma(trace, DmaPhase::ListElement, c, ea, lsa, size, proxy);
         e.stage = MfcStage::Transfer;
-        if (size == 0) element_done(q, i, proxy);
+        if (size == 0) element_unrolled(q, i, proxy);
         return;
       }
       case MfcStage::Transfer: {
@@ -249,31 +226,48 @@ struct Mfc {
         const std::uint32_t lsa = e.lsa + e.done;
         const std::uint32_t n = std::min<std::uint32_t>(
             e.size - e.done, kLsLineBytes - static_cast<std::uint32_t>(ea % kLsLineBytes));
+        if (storage_locate(system, ea, n).region == StorageRegion::None)
+          return fault(MfcFault::Storage, c, proxy);
         detail::trace_dma(trace, DmaPhase::Packet, c, ea, lsa, n, proxy);
-        if (!move(is_get(op), ea, lsa, n, proxy)) return fault(MfcFault::Storage, c, proxy);
-        if (op == kPutqlluc && spe.reservation.valid) {  // as putlluc
-          trace(Component::Mfc, EventKind::ReservationLost, {spe.reservation.ea, 0, 0, 0});
-          spe.reservation = {};
-        }
+        out.request = request(is_get(op) ? BusOp::Get : BusOp::Put, c, ea, lsa, n, proxy);
         e.done += n;
-        if (e.done < e.size) return;
-        if (is_list(op)) return element_done(q, i, proxy);
-        return complete(q, i, proxy);
+        ++e.in_flight;
+        ++spe.mfc.outstanding;
+        if (e.done == e.size) element_unrolled(q, i, proxy);
+        return;
       }
+      case MfcStage::Drain:
       case MfcStage::StallNotify: return;
     }
   }
 
+  // The current transfer or element has been sent in full. The next element may
+  // be fetched while its data is still moving, unless it asks for a stall.
   template <class Queue>
-  void element_done(Queue& q, std::size_t i, bool proxy) {
+  void element_unrolled(Queue& q, std::size_t i, bool proxy) {
     MfcEntry& e = q.at(i);
+    if (is_list(e.cmd.opcode) && e.list_left != 0 && !e.stall_after) return next_element(e);
+    e.stage = MfcStage::Drain;
+    settle(q, i, proxy);
+  }
+
+  void next_element(MfcEntry& e) {
     e.lsa = (e.lsa + e.size + 15u) & ~15u;  // next element starts on a quadword
     e.done = 0;
-    if (e.list_left == 0) return complete(q, i, proxy);  // S on the last element is ignored
-    if (!e.stall_after) {
-      e.stage = MfcStage::ListFetch;
+    e.stage = MfcStage::ListFetch;
+  }
+
+  // Completes a command, or raises its list stall, once nothing is in flight.
+  template <class Queue>
+  void settle(Queue& q, std::size_t i, bool proxy) {
+    MfcEntry& e = q.at(i);
+    if (e.in_flight != 0) {
+      e.stage = MfcStage::Drain;
       return;
     }
+    // The S flag on the last element is ignored.
+    if (!is_list(e.cmd.opcode) || e.list_left == 0) return complete(q, i, proxy);
+    next_element(e);
     e.stage = MfcStage::StallNotify;
     detail::trace_dma(trace, DmaPhase::Stall, e.cmd, e.ea, e.lsa, e.size, proxy);
     const bool was_empty = spe.mfc.list_stall_status.empty();
@@ -282,24 +276,36 @@ struct Mfc {
     if (was_empty) detail::raise_events(spe, event::kSn, trace);
   }
 
-  void step() {
-    MfcState& m = spe.mfc;
-    if (m.ms_sync_mmio_pending) m.ms_sync_mmio_pending = false;
-    // assumed: transfers arrive whole within a step, so a sync request is
-    // satisfied at the next one.
-    if (m.ms_sync_pending) {
-      m.ms_sync_pending = false;
-      detail::raise_events(spe, event::kMs, trace);
+  template <class Queue>
+  void delivered(Queue& q, const BusRequest& r) {
+    for (std::size_t i = 0; i < q.size(); ++i) {
+      MfcEntry& e = q.at(i);
+      if (e.cmd.id != r.command) continue;
+      --e.in_flight;
+      if (e.stage == MfcStage::Drain && e.in_flight == 0) settle(q, i, r.proxy);
+      return;
     }
-    if (!m.queue_suspended && !m.atomic.empty()) return atomic();
+  }
+
+  void step(const MfcPorts& ports) {
+    MfcState& m = spe.mfc;
+    if (ports.inbound_idle) {
+      m.ms_sync_mmio_pending = false;
+      if (m.ms_sync_pending) {
+        m.ms_sync_pending = false;
+        detail::raise_events(spe, event::kMs, trace);
+      }
+    }
+    if (!m.queue_suspended && !m.atomic.empty() && !m.atomic_issued && atomic(ports)) return;
 
     // The oldest eligible command after the last one served, else the oldest.
+    const bool can_send = m.outstanding < ports.max_outstanding;
     std::uint64_t next = 0, oldest = 0;
     std::size_t next_at = 0, oldest_at = 0;
     bool next_proxy = false, oldest_proxy = false;
     const auto scan = [&](const auto& q, bool proxy) {
       for (std::size_t i = 0; i < q.size(); ++i) {
-        if (!eligible(q, i)) continue;
+        if (!eligible(q, i, ports.ls_ready, can_send)) continue;
         const std::uint64_t id = q.at(i).cmd.id;
         if (oldest == 0 || id < oldest) oldest = id, oldest_at = i, oldest_proxy = proxy;
         if (id > m.last_served && (next == 0 || id < next))
@@ -318,6 +324,27 @@ struct Mfc {
   }
 };
 
+Mfc make_mfc(System& system, unsigned index) {
+  return {system, index, system.spes[index],
+          {system.events, static_cast<std::uint8_t>(index)}};
+}
+
+// Bytes at the start of a proxy command's Local Store side that lie in an
+// isolated area: a proxy command is an outside agent.
+std::size_t closed(const System& system, const BusRequest& r) {
+  const SPEState& spe = system.spes[r.spe];
+  if (!r.proxy || spe.isolation == IsolationPhase::Normal) return 0;
+  const std::uint32_t a = r.lsa & spe.ls.lslr();
+  const std::uint32_t open = system.config.isolation_open_base;
+  return a >= open ? 0 : std::min<std::size_t>(r.bytes, open - a);
+}
+
+void trace_closed(System& system, const BusRequest& r, std::size_t skip, bool get) {
+  if (skip != 0)
+    detail::Tracer{system.events, r.spe}(Component::Iso, EventKind::IsoBlocked,
+                                         {r.lsa, skip, get ? 1u : 0u, 0});
+}
+
 }  // namespace
 
 bool mfc_opcode_valid(std::uint32_t opcode) {
@@ -333,10 +360,81 @@ bool mfc_opcode_valid(std::uint32_t opcode) {
   }
 }
 
-MfcLsAccess mfc_step(System& system, unsigned index) {
-  Mfc mfc{system, index, system.spes[index], {system.events, static_cast<std::uint8_t>(index)}};
-  mfc.step();
-  return mfc.access;
+MfcStepResult mfc_step(System& system, unsigned index, const MfcPorts& ports) {
+  Mfc mfc = make_mfc(system, index);
+  mfc.step(ports);
+  return mfc.out;
+}
+
+void mfc_read_source(System& system, const BusRequest& r, LineData& data) {
+  const std::span<std::uint8_t> out(data.data(), r.bytes);
+  if (r.op == BusOp::Get) {
+    storage_read(system, r.spe, r.ea, out);  // mapped: checked when sent
+    return;
+  }
+  const std::size_t skip = closed(system, r);
+  trace_closed(system, r, skip, false);
+  system.spes[r.spe].ls.read_bytes(r.lsa + static_cast<std::uint32_t>(skip), out.subspan(skip));
+}
+
+void mfc_write_destination(System& system, const BusRequest& r, const LineData& data) {
+  const std::span<const std::uint8_t> in(data.data(), r.bytes);
+  SPEState& spe = system.spes[r.spe];
+  if (r.op == BusOp::Get) {
+    const std::size_t skip = closed(system, r);
+    trace_closed(system, r, skip, true);
+    spe.ls.write_bytes(r.lsa + static_cast<std::uint32_t>(skip), in.subspan(skip));
+    return;
+  }
+  storage_write(system, r.spe, r.ea, in);
+  if (r.opcode == kPutqlluc && spe.reservation.valid) {  // as putlluc
+    detail::Tracer{system.events, r.spe}(Component::Mfc, EventKind::ReservationLost,
+                                         {spe.reservation.ea, 0, 0, 0});
+    spe.reservation = {};
+  }
+}
+
+void mfc_request_done(System& system, const BusRequest& r) {
+  Mfc mfc = make_mfc(system, r.spe);
+  MfcState& m = mfc.spe.mfc;
+  --m.outstanding;
+  if (r.proxy)
+    mfc.delivered(m.proxy_queue, r);
+  else
+    mfc.delivered(m.queue, r);
+}
+
+std::uint32_t mfc_atomic_commit(System& system, const BusRequest& r, LineData& data) {
+  SPEState& spe = system.spes[r.spe];
+  const detail::Tracer trace{system.events, r.spe};
+  Reservation& res = spe.reservation;
+  if (r.op == BusOp::Getllar) {
+    storage_read(system, r.spe, r.ea, data);
+    if (res.valid && res.ea != r.ea)
+      trace(Component::Mfc, EventKind::ReservationLost, {res.ea, 0, 0, 0});
+    res = {true, r.ea, data};
+    trace(Component::Mfc, EventKind::ReservationSet, {r.ea, 0, 0, 0});
+    return 4;  // G
+  }
+  const bool conditional = r.op == BusOp::Putllc;
+  const bool store = !conditional || (res.valid && res.ea == r.ea);
+  // The command consumes the reservation, whether or not it stores.
+  if (res.valid) trace(Component::Mfc, EventKind::ReservationLost, {res.ea, 0, 0, 0});
+  res = {};
+  if (store) storage_write(system, r.spe, r.ea, data);
+  return conditional ? (store ? 0u : 1u) : 2u;  // S, or U
+}
+
+void mfc_atomic_finish(System& system, const BusRequest& r, std::uint32_t status,
+                       const LineData& data) {
+  Mfc mfc = make_mfc(system, r.spe);
+  MfcState& m = mfc.spe.mfc;
+  if (r.op == BusOp::Getllar) mfc.spe.ls.write_bytes(r.lsa, data);
+  detail::trace_dma(mfc.trace, DmaPhase::Complete, m.atomic.at(0), r.ea, r.lsa, r.bytes, false);
+  m.atomic = {};
+  m.atomic_issued = false;
+  m.atomic_status = {{status}, 1};
+  mfc.queue_freed(detail::mfc_queue_free(m) == 1);
 }
 
 }  // namespace spu

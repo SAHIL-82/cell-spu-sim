@@ -126,4 +126,12 @@ so their link-register latency (4, as for `bisl`) is assumed; inline prefetch be
 18. **Hint latency.** PH B-1 gives 15; GCC's `HBR` reservation says 18. 15 is used, as the target
     fetch time.
 19. **Local Store DMA rate.** PH 3.1.1.3: DMA uses the LS at most one cycle in eight. The Phase 4
-    transport can move a packet every cycle; the limit arrives with the EIB in Phase 6.
+    interconnect spaces DMA accesses 8 cycles apart, 16 in each direction.
+
+## Interconnect (Phase 6)
+
+20. **Hop latency.** The PDF gives "~80 cycles base + 1 cycle per additional hop" and also "1 EIB
+    cycle per 2 SPU cycles" for hops. The cycle in the first is read as a ring cycle: each extra hop
+    adds 2 SPU cycles.
+21. **Ring direction names.** `eib_ring.tsv` gives the order only; that clockwise is ascending
+    position is assumed. No result depends on the name.

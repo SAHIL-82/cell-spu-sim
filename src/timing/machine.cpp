@@ -1,11 +1,16 @@
 #include "spu/machine.hpp"
 
+#include <algorithm>
+
 #include "spu/channels.hpp"
 
 namespace spu {
 
 std::optional<Machine> Machine::create(const MachineConfig& config) {
   if (config.spe_count < 1 || config.spe_count > kMaxSpes) return std::nullopt;
+  const unsigned latency = config.interconnect.dram_latency;
+  if (latency < timing::kDramLatencyMin || latency > timing::kDramLatencyMax)
+    return std::nullopt;
   return Machine(config);
 }
 
@@ -44,9 +49,20 @@ StepResult Machine::step_insn(unsigned spe_index) {
 void Machine::step_cycle() {
   events_.begin_cycle(cycle_);
   System view = system();
-  // assumed: within a cycle the MFCs are granted in SPE index order.
   std::array<MfcLsAccess, kMaxSpes> dma{};
-  for (unsigned i = 0; i < spe_count(); ++i) dma[i] = mfc_step(view, i);
+  interconnect_cycle(interconnect_, view, {cycle_, interconnect_config_}, dma);
+  // assumed: within a cycle the MFCs act in SPE index order.
+  for (unsigned i = 0; i < spe_count(); ++i) {
+    MfcPorts ports = interconnect_ports(interconnect_, spes_[i], i, cycle_);
+    ports.ls_ready = ports.ls_ready && dma[i].bytes == 0;
+    const MfcStepResult step = mfc_step(view, i, ports);
+    if (step.ls.bytes != 0) {
+      dma[i] = step.ls;
+      interconnect_.ls_dma_free[i] = cycle_ + timing::kDmaLsSpacing;
+    }
+    if (step.request.op != BusOp::None)
+      interconnect_send(interconnect_, view, step.request, step.data);
+  }
   // The isolated load and exit functions take the SPU: in-flight work is lost.
   for (unsigned i = 0; i < spe_count(); ++i)
     if (spes_[i].isolation == IsolationPhase::Loading ||
@@ -84,6 +100,34 @@ bool Machine::read_storage(std::uint64_t ea, std::span<std::uint8_t> out) {
 bool Machine::write_storage(std::uint64_t ea, std::span<const std::uint8_t> in) {
   System view = system();
   return storage_write(view, kMachineWide, ea, in);
+}
+
+bool Machine::ppe_request(BusOp op, std::uint64_t ea, std::uint32_t bytes,
+                          const LineData& data) {
+  System view = system();
+  if (bytes == 0 || bytes > kLsLineBytes - ea % kLsLineBytes) return false;
+  if (interconnect_.ppe_outstanding >= timing::kMaxOutstanding) return false;
+  const StorageRegion region = storage_locate(view, ea, bytes).region;
+  if (region != StorageRegion::Ram && region != StorageRegion::Ls) return false;
+  BusRequest request;
+  request.op = op;
+  request.ea = ea;
+  request.lsa = 0;
+  request.bytes = bytes;
+  ++interconnect_.ppe_outstanding;
+  interconnect_send(interconnect_, view, request, data);
+  return true;
+}
+
+bool Machine::ppe_put(std::uint64_t ea, std::span<const std::uint8_t> data) {
+  if (data.size() > kLsLineBytes) return false;
+  LineData line{};
+  std::copy(data.begin(), data.end(), line.begin());
+  return ppe_request(BusOp::PpeWrite, ea, static_cast<std::uint32_t>(data.size()), line);
+}
+
+bool Machine::ppe_get(std::uint64_t ea, std::uint32_t bytes) {
+  return ppe_request(BusOp::PpeRead, ea, bytes, {});
 }
 
 void Machine::purge_mfc(unsigned spe_index) {

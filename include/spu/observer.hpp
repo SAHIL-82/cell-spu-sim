@@ -55,7 +55,29 @@ enum class EventKind : std::uint8_t {
   MmioWrite,      // args = {area, offset, value}
   IsoTransition,  // args = {old IsolationPhase, new IsolationPhase, status}
   IsoBlocked,     // external access refused; args = {EA or LSA, bytes, is write}
-  Interrupt       // SPU interrupt taken; args = {SRR0}
+  Interrupt,      // SPU interrupt taken; args = {SRR0}
+  // Interconnect (Phase 6). seq = packet id; spe = requesting SPE, or
+  // kMachineWide for the PPE. Elements are ring positions (eib_ring.tsv).
+  //   EibGrant  args = {ring, source | destination << 8, hops, bytes}
+  //   EibHop    args = {ring, element reached, hops done, hops}
+  EibCommand,    // command bus grant; args = {BusOp, EA, bytes}
+  EibDeny,       // ready but not granted; args = {EibBlock, source, destination}
+  EibDelivered,  // transfer complete; args = {BusOp, EA, LSA, bytes}
+  MicQueued,     // args = {EA, bytes, queue depth, is write}
+  MicGrant,      // DRAM bandwidth slot taken; args = {EA, bytes, queue depth, is write}
+  MicWait,       // queue held by bandwidth; args = {queue depth, next free cycle}
+  MicDone,       // DRAM access over; args = {EA, bytes, is write}
+  // spe = the SPE that lost its reservation; args = {line EA, writer, write EA, bytes}
+  SnoopInvalidate
+};
+
+enum class EibBlock : std::uint8_t {
+  OnRamp,       // the source is still injecting
+  OffRamp,      // the destination would still be receiving
+  RingBusy,     // overlap, 3 flows, or a start less than 3 EIB cycles ago
+  LsPort,       // outbound data is waiting to be read from Local Store
+  LsDeliver,    // arrived data is waiting to be written to Local Store
+  CommandBus    // another requester took this ring cycle's command grant
 };
 
 enum class DmaPhase : std::uint8_t {

@@ -1,6 +1,6 @@
 # Architecture
 
-Status: approved; Phase 5 complete (see `PROGRESS.md`).
+Status: approved; Phase 6 complete (see `PROGRESS.md`).
 
 ## 1. Targets and layout
 
@@ -17,7 +17,7 @@ src/core/             spu_core    (Layer 1)
                       lists, atomics)
 src/timing/           spu_timing  (Layer 2)
   machine (clock, snapshot), pipeline (one SPU cycle), issue (scoreboard, forwarding, pipes),
-  front_end (ILB, hints, LS pipeline and arbiter); eib, mic (Phase 6)
+  front_end (ILB, hints, LS pipeline and arbiter), eib, mic
 src/trace/            spu_trace: jsonl and binary exporters
 src/cli/              spu_cli
 tests/                one directory per module, plus tests/e2e
@@ -83,10 +83,10 @@ A differential test runs every program in both modes and requires identical arch
 
 ### 4.1 Clock order
 
-`Machine::step_cycle()` runs: every MFC (SPE index order, `assumed`; reservations are broken at the
-write that causes it) → isolation → decrementers → for each SPE: LS pipeline → fetch fills → DMA
-claims the LS port → execution pipes (commit first-in) → issue → hint and instruction fetch
-arbitration. Phase 6 adds the EIB and MIC ahead of the MFCs.
+`Machine::step_cycle()` runs: interconnect (advance packets → DMA Local Store ports → MIC slot →
+on ring cycles, data then command arbitration) → every MFC (SPE index order, `assumed`) →
+isolation → decrementers → for each SPE: LS pipeline → fetch fills → DMA claims the LS port →
+execution pipes (commit first-in) → issue → hint and instruction fetch arbitration.
 
 ### 4.2 Front end and issue
 
@@ -127,20 +127,28 @@ sub-arrays (4 or 16 of 128). Losers emit a stall event naming the winner.
 
 ## 5. MFC and interconnect
 
-The MFC is one state machine per command:
-`Queued → DependencyWait → Unroll (≤128 B bus requests) → BusRequest → InTransit → LsAccess → Complete`,
-with `ListFetch`, `StallNotify` and atomic states. It talks to a `Transport` interface. Phase 4
-supplies a minimal transport that moves one packet per step; Phase 6 replaces it with the EIB.
+The MFC (core) is one state machine per command:
+`Queued → ListFetch → Transfer → Drain → complete`, with `StallNotify` and immediate atomics. It
+unrolls transfers into `BusRequest`s of at most 128 bytes, up to 16 in flight (`assumed`). The
+interconnect (timing) carries each as a `Packet` and calls back into core to read, write and finish:
 
-EIB: 4 rings (2 CW, 2 CCW), 12 elements, 1 EIB cycle per 2 SPU cycles. A 128-byte packet is 8 beats
-of 16 bytes. Paths of at most 6 hops; at most 3 non-overlapping flows per ring; 8 B per SPU cycle
-per ramp in each direction; MIC has arbitration priority. The 204.8 GB/s ceiling is modeled as one
-128-byte command grant per EIB cycle (assumed mechanism). Element order: `references/eib_ring.tsv`.
-MIC: one 128-byte transfer per 16 SPU cycles (25.6 GB/s).
+`CommandWait → Command → [MicQueue → Dram] → LsRead → RingWait → Ring → [MicQueue → Dram | LsWait]`
 
-The ~80-cycle on-chip and 500–1,000 cycle DRAM latencies are only published as totals. They are
-modeled as observable queues with configurable phases (command, snoop, grant, DRAM access); the
-breakdown is `assumed`.
+EIB: 4 rings (2 CW, 2 CCW), 12 elements, one ring cycle per 2 SPU cycles; 8-beat packets; shortest
+way (at most 6 hops); at most 3 non-overlapping flows per ring, starts 3 ring cycles apart; one
+on- and off-ramp per element; MIC first in data arbitration. One command grant per ring cycle caps
+the bus at 204.8 GB/s (`assumed` mechanism). Element order: `references/eib_ring.tsv`.
+
+Latency: command grant to delivery is `62 + 16 + 2 * hops` cycles uncontended (80 at one hop). The
+62 command and snoop stages are `assumed`.
+
+MIC: one FIFO for reads and writes, one 128-byte slot per 16 cycles (25.6 GB/s), then 500-1,000
+configurable DRAM stages.
+
+DMA side of each LS: accesses at least 8 cycles apart, and 16 apart in each direction.
+
+Coherence: an atomic command takes effect at the end of its command stages, so they are ordered by
+command bus grant. Other writes take effect on delivery (LS, MMIO) or at the end of the DRAM access.
 
 ## 6. Observability
 

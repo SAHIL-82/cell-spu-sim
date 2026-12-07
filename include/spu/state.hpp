@@ -143,7 +143,8 @@ struct MfcCommand {
 enum class MfcStage : std::uint8_t {
   Queued,       // not yet checked, or waiting for ordering
   ListFetch,    // next list element is to be read from Local Store
-  Transfer,     // moving packets of the current transfer or element
+  Transfer,     // unrolling the current transfer or element into bus requests
+  Drain,        // waiting for its packets to be delivered
   StallNotify,  // waiting for MFC_WrListStallAck
 };
 
@@ -154,7 +155,8 @@ struct MfcEntry {
   std::uint64_t ea = 0;        // start of the current transfer or element
   std::uint32_t lsa = 0;       // start of its Local Store side
   std::uint32_t size = 0;      // its length
-  std::uint32_t done = 0;      // bytes moved
+  std::uint32_t done = 0;      // bytes unrolled into bus requests
+  std::uint32_t in_flight = 0;  // bus requests not yet delivered
   std::uint32_t list_addr = 0;  // LS address of the next element
   std::uint32_t list_left = 0;  // list bytes not yet fetched
   bool stall_after = false;     // the current element has the stall-and-notify flag
@@ -176,6 +178,8 @@ struct MfcState {
   FixedQueue<MfcEntry, kMfcProxyQueueDepth> proxy_queue;
   // getllar, putllc or putlluc awaiting execution. It uses a queue slot.
   FixedQueue<MfcCommand, 1> atomic;
+  bool atomic_issued = false;     // it is on the bus
+  std::uint32_t outstanding = 0;  // queued-command bus requests in flight
 
   std::uint32_t tag_mask = 0;
   std::uint32_t tag_update = 0;  // pending condition: 0 none, 1 any, 2 all
@@ -235,6 +239,8 @@ struct SPEState {
   EventState events;
   Decrementer decrementer;
   MfcState mfc;
+  // Raised when the MFC is purged or reset: packets of an older epoch are dead.
+  std::uint32_t mfc_epoch = 0;
   Reservation reservation;
   ControlState control;
   IsolationPhase isolation = IsolationPhase::Normal;

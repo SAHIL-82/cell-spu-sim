@@ -9,32 +9,8 @@
 namespace spu {
 namespace {
 
-enum class Region : std::uint8_t { None, Ram, Ls, Problem };
-
-struct Target {
-  Region region = Region::None;
-  unsigned spe = 0;
-  std::uint64_t offset = 0;
-};
-
-Target resolve(const System& system, std::uint64_t ea, std::size_t size) {
-  if (ea < system.ram.size() && size <= system.ram.size() - ea) return {Region::Ram, 0, ea};
-  if (ea < system.config.spe_base) return {};
-  const std::uint64_t rel = ea - system.config.spe_base;
-  const auto spe = rel / kSpeStride;
-  if (spe >= system.spes.size()) return {};
-  const std::uint64_t in = rel % kSpeStride;
-  const auto n = static_cast<unsigned>(spe);
-  if (in < kProblemStateOffset) {
-    if (size > kProblemStateOffset - in) return {};
-    return {Region::Ls, n, in};
-  }
-  // Registers take naturally aligned words. The privilege 2 area is not
-  // reachable through DMA.
-  if (in < kPrivilege2Offset && size == 4 && in % 4 == 0)
-    return {Region::Problem, n, in - kProblemStateOffset};
-  return {};
-}
+using Region = StorageRegion;
+using Target = StorageTarget;
 
 // Bytes at the start of [lsa, lsa + size) that lie in an isolated area closed
 // to this requester.
@@ -57,15 +33,37 @@ void break_reservations(System& system, unsigned requester, std::uint64_t ea, st
     const detail::Tracer trace{system.events, static_cast<std::uint8_t>(i)};
     trace(Component::Mfc, EventKind::ReservationLost, {line, 0, 0, 0});
     // A loss caused by the owner's own MFC raises no event.
-    if (i != requester) detail::raise_events(system.spes[i], event::kLr, trace);
+    if (i != requester) {
+      trace(Component::Eib, EventKind::SnoopInvalidate, {line, requester, ea, size});
+      detail::raise_events(system.spes[i], event::kLr, trace);
+    }
   }
 }
 
 }  // namespace
 
+StorageTarget storage_locate(const System& system, std::uint64_t ea, std::size_t size) {
+  if (ea < system.ram.size() && size <= system.ram.size() - ea) return {Region::Ram, 0, ea};
+  if (ea < system.config.spe_base) return {};
+  const std::uint64_t rel = ea - system.config.spe_base;
+  const auto spe = rel / kSpeStride;
+  if (spe >= system.spes.size()) return {};
+  const std::uint64_t in = rel % kSpeStride;
+  const auto n = static_cast<unsigned>(spe);
+  if (in < kProblemStateOffset) {
+    if (size > kProblemStateOffset - in) return {};
+    return {Region::Ls, n, in};
+  }
+  // Registers take naturally aligned words. The privilege 2 area is not
+  // reachable through DMA.
+  if (in < kPrivilege2Offset && size == 4 && in % 4 == 0)
+    return {Region::Problem, n, in - kProblemStateOffset};
+  return {};
+}
+
 bool storage_read(System& system, unsigned requester, std::uint64_t ea,
                   std::span<std::uint8_t> out) {
-  const Target t = resolve(system, ea, out.size());
+  const Target t = storage_locate(system, ea, out.size());
   switch (t.region) {
     case Region::None: return out.empty();
     case Region::Ram:
@@ -94,7 +92,7 @@ bool storage_read(System& system, unsigned requester, std::uint64_t ea,
 
 bool storage_write(System& system, unsigned requester, std::uint64_t ea,
                    std::span<const std::uint8_t> in) {
-  const Target t = resolve(system, ea, in.size());
+  const Target t = storage_locate(system, ea, in.size());
   switch (t.region) {
     case Region::None: return in.empty();
     case Region::Ram:

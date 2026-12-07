@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -66,16 +67,72 @@ void mmio_write(System& system, unsigned spe, MmioArea area, std::uint32_t offse
                 std::uint32_t value);
 
 bool mfc_opcode_valid(std::uint32_t opcode);
-// The Local Store access an MFC step made, which takes the SPE's LS port.
+// The Local Store access the MFC side made, which takes the SPE's LS port.
 struct MfcLsAccess {
   std::uint32_t lsa = 0;
   std::uint32_t bytes = 0;  // 0: the port was not used
   bool write = false;
 };
 
-// One MFC step: at most one atomic command, command check, list element or
-// packet of up to 128 bytes.
-MfcLsAccess mfc_step(System& system, unsigned spe);
+// What the effective address of a transfer maps to.
+enum class StorageRegion : std::uint8_t { None, Ram, Ls, Problem };
+struct StorageTarget {
+  StorageRegion region = StorageRegion::None;
+  unsigned spe = 0;  // Ls and Problem
+  std::uint64_t offset = 0;
+};
+StorageTarget storage_locate(const System& system, std::uint64_t ea, std::size_t size);
+
+enum class BusOp : std::uint8_t {
+  None, Put, Get, Getllar, Putllc, Putlluc, PpeRead, PpeWrite
+};
+
+// One bus request of at most 128 bytes, within one line of the effective
+// address. The interconnect decides when its data moves.
+struct BusRequest {
+  BusOp op = BusOp::None;
+  std::uint8_t spe = kMachineWide;  // owning MFC; kMachineWide for the PPE
+  bool proxy = false;
+  std::uint16_t opcode = 0;
+  std::uint64_t command = 0;  // MfcCommand::id
+  std::uint32_t epoch = 0;
+  std::uint64_t ea = 0;
+  std::uint32_t lsa = 0;
+  std::uint32_t bytes = 0;
+
+  friend bool operator==(const BusRequest&, const BusRequest&) = default;
+};
+
+using LineData = std::array<std::uint8_t, kLsLineBytes>;
+
+// What the interconnect allows the MFC to do this cycle.
+struct MfcPorts {
+  bool ls_ready = true;      // the DMA side of the LS port is free
+  bool inbound_idle = true;  // no older packet is still on its way here
+  std::uint32_t max_outstanding = 16;
+};
+
+struct MfcStepResult {
+  MfcLsAccess ls;
+  BusRequest request;  // op None: nothing sent
+  LineData data{};     // putllc and putlluc: the line read from Local Store
+};
+
+// One MFC step: at most one command check, list element or bus request.
+MfcStepResult mfc_step(System& system, unsigned spe, const MfcPorts& ports);
+
+// The data side of a Put or Get request, at the cycles the interconnect picks.
+void mfc_read_source(System& system, const BusRequest& request, LineData& data);
+void mfc_write_destination(System& system, const BusRequest& request, const LineData& data);
+// A Put or Get request has been delivered.
+void mfc_request_done(System& system, const BusRequest& request);
+
+// The coherence point of an immediate atomic command: reservation and storage
+// change here, indivisibly. Returns the atomic status; for getllar fills data.
+std::uint32_t mfc_atomic_commit(System& system, const BusRequest& request, LineData& data);
+// The data and status have arrived back at the SPE.
+void mfc_atomic_finish(System& system, const BusRequest& request, std::uint32_t status,
+                       const LineData& data);
 // Privileged recovery after a fault: empties both queues and clears the fault.
 void mfc_purge(System& system, unsigned spe);
 
