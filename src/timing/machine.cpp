@@ -12,6 +12,15 @@ ElfError Machine::load_elf(unsigned spe_index, std::span<const std::uint8_t> ima
                        static_cast<std::uint8_t>(spe_index));
 }
 
+void Machine::start(unsigned spe_index) {
+  spu::start(spes_.at(spe_index), {&events_, static_cast<std::uint8_t>(spe_index), nullptr});
+}
+
+StepResult Machine::step_insn(unsigned spe_index) {
+  return spu::step_insn(spes_.at(spe_index),
+                        {&events_, static_cast<std::uint8_t>(spe_index), nullptr});
+}
+
 void Machine::step_cycle() {
   events_.begin_cycle(cycle_);
   events_.end_cycle();

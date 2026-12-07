@@ -22,6 +22,9 @@ add_library(spu_warnings INTERFACE)
 target_compile_options(spu_warnings INTERFACE
   -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
 
+include(cmake/GenerateIsa.cmake)
+spu_generate_isa(${PROJECT_SOURCE_DIR}/references ${PROJECT_BINARY_DIR}/generated)
+
 add_subdirectory(src/core)
 add_subdirectory(src/timing)
 

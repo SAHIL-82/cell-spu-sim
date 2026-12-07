@@ -135,6 +135,7 @@ struct SPEState {
   MfcState mfc;
   Reservation reservation;
   IsolationPhase isolation = IsolationPhase::Normal;
+  std::uint64_t instructions = 0;  // instructions completed; the trace sequence number
 
   friend bool operator==(const SPEState&, const SPEState&) = default;
 };

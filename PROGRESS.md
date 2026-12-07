@@ -4,7 +4,7 @@
 |---|---|
 | 0 Scaffold and references | **done** (2026-12-07) |
 | 1 State, vectors, Local Store, ELF, event stream | **done** (2026-12-07) |
-| 2 Decoder and integer semantics | not started |
+| 2 Decoder and integer semantics | **done** (2026-12-07) |
 | 3 Soft-float | not started |
 | 4 Channels, MFC, isolation | not started |
 | 5 SPU timing | not started |
@@ -72,6 +72,51 @@ Tests: 58, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan) and as x86
 - Host writes through `Machine::spe()` emit no events.
 - `SPEState` is data only. Channel counts, events and isolation behaviour are Phase 4.
 - `CycleSnapshot` copies all of each SPE, 256 KB of Local Store included.
+
+## Phase 2
+
+Delivered: the instruction table generated from `references/`, the 2,048-entry decoder, the
+disassembler, a table-driven encoder, and functional execution (`execute`, `step_insn`, `run`) of
+the 166 instructions that are not floating point. The 33 floating-point instructions are stubs
+(Phase 3); `rdch`, `wrch` and `rchcnt` act through `ChannelInterface` (Phase 4). Without an
+implementation they return `Unimplemented` and change nothing.
+
+Tests: 116, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan) and as x86-64 under Rosetta
+(ASan+UBSan). Still not built on Linux.
+
+### Verified
+
+- Table equals `opcodes.tsv` row for row; every opcode decodes under several operand patterns, and
+  every unassigned slot is invalid.
+- RRR fields `RT` 4:10, `RB` 11:17, `RA` 18:24, `RC` 25:31 (ISA, binutils and RPCS3 agree).
+- Element shifts and rotates against a bit-by-bit transcription of the ISA pseudocode; quadword
+  forms over every count.
+- Every implemented instruction depends on exactly the registers the table lists.
+- A hand-assembled kernel runs from an ELF image; observing it does not change the result.
+
+### Edge cases
+
+- `rotqmbybi` negates the extracted field (bits 24:28), not the register.
+- Right shifts negate the count modulo 64 (words) or 32 (halfwords); counts of 32 or 16 and more
+  give zero or the sign, never the host's masked shift.
+- `bisled` writes the link register whether or not it branches.
+- `bisl` reads its target before writing the link, so `RT` may equal `RA`.
+- The D and E bits act only on taken branches.
+- `addx`, `sfx`, `cgx`, `bgx` use only bit 31 of each `RT` word.
+- `sumb` puts the sum of `RB`'s bytes in the left halfword, `RA`'s in the right.
+
+### Assumed behaviour (the ISA does not fix it)
+
+- An invalid instruction leaves the PC on the faulting word.
+- Halts are precise: the SPU stops at the halt, PC after it.
+- D and E both set (undefined in the ISA): interrupt state unchanged, warning event.
+- `stopd` signals 0x3FFF (from RPCS3, not the ISA).
+
+### Limits
+
+- No differential run against RPCS3 or hardware yet; only the event records for one exist.
+- Profile gating (the five PowerXCell-only compares) arrives with the floating point in Phase 3.
+- Interrupts are not delivered: only the enable state and `iret` exist (Phase 4).
 
 ## Phase 5 notes
 

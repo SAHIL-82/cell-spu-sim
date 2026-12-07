@@ -14,6 +14,8 @@ numbers only. binutils and GCC are GPLv3, RPCS3 and Linux are GPLv2.
 | CBEA | CBEA v1.02 (11 Oct 2007), <https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf> | `01650b0822955b83` |
 | PH | Cell BE / PowerXCell 8i Programming Handbook v1.11, <https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CellBE_PXCell_Handbook_v1.11_12May08_pub.pdf> | `1c766d3a75fb75bb` |
 
+| RP2 | RPCS3 `rpcs3/Emu/Cell/SPUInterpreter.cpp` (`stopd` signal 0x3FFF; RRR field cross-check) | `22cd02d67cdb`; `dc90cefd6d6101cb` |
+| BU2 | binutils `opcodes/spu-dis.c` (disassembly syntax) | `cdf65c83b377`; `277b8618061fa0d5` |
 | EL | binutils `include/elf/{common.h,spu.h}` (`EM_SPU` = 23, `PF_OVERLAY` = 1 << 27) | files `50604a5f380e8deb`, `3d19c59de572eac2` |
 
 The `revision` of BU is the repository head at retrieval time; the file hash identifies the content.

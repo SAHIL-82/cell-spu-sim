@@ -1,6 +1,6 @@
 # Architecture
 
-Status: approved; Phase 1 complete (see `PROGRESS.md`).
+Status: approved; Phase 2 complete (see `PROGRESS.md`).
 
 ## 1. Targets and layout
 
@@ -9,8 +9,8 @@ include/spu/          public API: types, local_store, fixed_queue, state, observ
                       machine
 src/core/             spu_core    (Layer 1)
   local_store, elf_loader   (Vec128 and SPEState are header-only)
-  isa/                insn table, decoder, disassembler, encoder
-  exec/               integer, loadstore, permute, branch, control, float
+  isa/                decoder (holds the table), disassembler (the test encoder is spu/encoder.hpp)
+  exec/               execute, step, integer, permute, loadstore, branch, control, float
   softfloat/          f32_ext, estimate (frest/frsqest/fi), convert, f64, fpscr
   channel/            channels, events, decrementer, mailboxes, mmio, isolation
   mfc/                command queues, ordering, lists, atomics
@@ -48,10 +48,11 @@ struct SPEState {
 
 `SPEState` is self-contained (no globals). A `Machine` (in `spu_timing`) owns 1–8 of them, the clock, a profile and, from Phase 4, main storage.
 
-**Instruction table.** One `constexpr` array of
-`{mnemonic, format, opcode, pipe, unit, latency[profile], reads, writes, handler}`, expanded at
-init into `std::array<uint16_t, 2048>` indexed by `insn >> 21`. A k-bit opcode fills 2^(11−k)
-slots. Overlapping slots are a startup error and a test failure.
+**Instruction table.** `cmake/GenerateIsa.cmake` turns `opcodes.tsv`, `aliases.tsv` and
+`modifier_forms.tsv` into `spu/isa_tables.inc` at configure time. From it come the `Opcode` enum,
+the `InsnInfo` array (format, opcode, pipe, unit, latencies per profile, register reads and writes)
+and a `constexpr` 2,048-entry decode table indexed by `insn >> 21`; overlapping slots fail to
+compile. Handlers are a second array indexed by `Opcode`.
 
 ## 3. Layer 1 / Layer 2 contract
 

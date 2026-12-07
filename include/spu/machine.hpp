@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "spu/elf_loader.hpp"
+#include "spu/exec.hpp"
 #include "spu/observer.hpp"
 #include "spu/state.hpp"
 
@@ -46,6 +47,10 @@ class Machine {
   bool add_observer(CycleObserver& observer) { return events_.add_observer(observer); }
 
   ElfError load_elf(unsigned spe_index, std::span<const std::uint8_t> image);
+
+  // Functional mode: executes whole instructions without advancing the clock.
+  void start(unsigned spe_index);
+  StepResult step_insn(unsigned spe_index);
 
   // Advances the clock by one SPU cycle. No components are attached to the
   // clock yet, so nothing else changes.

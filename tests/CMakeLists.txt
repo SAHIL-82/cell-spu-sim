@@ -22,11 +22,20 @@ spu_add_test(core_tests
   core/vec128_test.cpp
   core/local_store_test.cpp
   core/state_test.cpp
-  core/elf_loader_test.cpp)
+  core/elf_loader_test.cpp
+  core/isa_test.cpp
+  core/disassembler_test.cpp
+  core/integer_test.cpp
+  core/permute_test.cpp
+  core/loadstore_branch_test.cpp
+  core/step_test.cpp)
 target_include_directories(core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 spu_add_test(timing_tests timing/machine_test.cpp)
 target_link_libraries(timing_tests PRIVATE spu_timing)
 target_include_directories(timing_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+spu_add_test(e2e_tests e2e/kernel_test.cpp)
+target_link_libraries(e2e_tests PRIVATE spu_timing)
+target_include_directories(e2e_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 spu_add_test(reference_tests
   references/tables_test.cpp
   references/estimate_lut_test.cpp)

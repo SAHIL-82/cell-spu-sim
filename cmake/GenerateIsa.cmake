@@ -1,0 +1,82 @@
+# Turns references/{opcodes,aliases,modifier_forms}.tsv into X-macro lists, so
+# the runtime instruction table cannot drift from the reference tables. Runs at
+# configure time; editing a table triggers a reconfigure.
+
+# Reads a TSV into ${out}: one list element per data row, cells joined by '|'.
+function(spu_read_tsv path out)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${path})
+  file(STRINGS ${path} lines)
+  list(REMOVE_AT lines 0)  # header
+  set(rows)
+  foreach(line IN LISTS lines)
+    string(REPLACE "\t" "|" row "${line}")
+    list(APPEND rows "${row}")
+  endforeach()
+  set(${out} "${rows}" PARENT_SCOPE)
+endfunction()
+
+# N/A (no result) -> -1, N/S (not supported on this profile) -> -2.
+function(spu_latency value out)
+  if(value STREQUAL "N/A")
+    set(${out} -1 PARENT_SCOPE)
+  elseif(value STREQUAL "N/S")
+    set(${out} -2 PARENT_SCOPE)
+  else()
+    set(${out} ${value} PARENT_SCOPE)
+  endif()
+endfunction()
+
+function(spu_generate_isa references out_dir)
+  set(text "// Generated from references/*.tsv by cmake/GenerateIsa.cmake. Do not edit.\n")
+
+  spu_read_tsv(${references}/opcodes.tsv rows)
+  string(APPEND text "#ifdef SPU_INSN\n")
+  foreach(row IN LISTS rows)
+    string(REPLACE "|" ";" c "${row}")
+    list(LENGTH c n)
+    if(NOT n EQUAL 12)
+      message(FATAL_ERROR "opcodes.tsv: bad row ${row}")
+    endif()
+    list(GET c 0 name)
+    list(GET c 1 format)
+    list(GET c 2 bits)
+    list(GET c 4 opcode11)
+    list(GET c 5 pipe)
+    list(GET c 6 unit)
+    set(latencies)
+    foreach(i 7 8 9 10)
+      list(GET c ${i} v)
+      spu_latency(${v} v)
+      list(APPEND latencies ${v})
+    endforeach()
+    list(JOIN latencies ", " latencies)
+    list(GET c 11 deps)
+    # Identifiers are prefixed: and, or, xor are C++ keywords.
+    string(APPEND text
+      "SPU_INSN(i_${name}, \"${name}\", ${format}, ${opcode11}, ${bits}, ${pipe}, ${unit}, ${latencies}, \"${deps}\")\n")
+  endforeach()
+  string(APPEND text "#endif\n")
+
+  spu_read_tsv(${references}/aliases.tsv rows)
+  string(APPEND text "#ifdef SPU_ALIAS\n")
+  foreach(row IN LISTS rows)
+    string(REPLACE "|" ";" c "${row}")
+    list(GET c 0 alias)
+    list(GET c 1 canonical)
+    string(APPEND text "SPU_ALIAS(\"${alias}\", i_${canonical})\n")
+  endforeach()
+  string(APPEND text "#endif\n")
+
+  spu_read_tsv(${references}/modifier_forms.tsv rows)
+  string(APPEND text "#ifdef SPU_MODIFIER\n")
+  foreach(row IN LISTS rows)
+    string(REPLACE "|" ";" c "${row}")
+    list(GET c 0 name)
+    list(GET c 1 base)
+    list(GET c 2 flags)
+    string(APPEND text "SPU_MODIFIER(\"${name}\", i_${base}, ${flags})\n")
+  endforeach()
+  string(APPEND text "#endif\n")
+
+  file(CONFIGURE OUTPUT ${out_dir}/spu/isa_tables.inc CONTENT "${text}" @ONLY)
+endfunction()
