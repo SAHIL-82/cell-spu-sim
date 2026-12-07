@@ -1,0 +1,105 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <type_traits>
+#include <vector>
+
+// Observability types. Header-only so that spu_core can emit events without
+// linking the timing or trace libraries. Observers receive const data and must
+// not modify the machine they observe.
+namespace spu {
+
+inline constexpr std::uint8_t kMachineWide = 0xFF;
+
+enum class Component : std::uint8_t {
+  Fetch, Ilb, Hbr, Issue, RegFile, Forward, Pipe, Branch, Ls, Channel,
+  Event, Dec, Mfc, Eib, Mic, Mmio, Iso, Loader, Diag
+};
+
+// The meaning of CycleEvent::args is fixed per kind and documented here by the
+// phase that first emits the kind.
+enum class EventKind : std::uint8_t {
+  FetchRequest, FetchBeat, HintState, Issue,
+  Stall,  // args[0] = StallReason
+  RegRead, Bypass, StageEnter, RegWrite, Flush, LsGrant, LsDeny, LsStage,
+  ChannelRead, ChannelWrite, ChannelBlock, EventRaise, EventAck, DecTick,
+  DmaState, EibGrant, EibHop, ReservationSet, ReservationLost, StatusChange,
+  Warning,
+  SegmentLoad,  // args = {LS address, file bytes, memory bytes, header index}
+  PcSet         // args = {old PC, new PC}
+};
+
+enum class StallReason : std::uint8_t {
+  RawHazard, WawHazard, PipeConflict, DpFreeze, LsBusy, ChannelBlocked,
+  IlbEmpty, HintStall, Sync, BranchFlush
+};
+
+struct CycleEvent {
+  std::uint64_t cycle = 0;  // stamped by CycleEventStream
+  std::uint64_t seq = 0;    // dynamic instruction or DMA id
+  std::array<std::uint64_t, 4> args{};
+  std::uint32_t pc = 0;
+  std::uint32_t insn = 0;
+  std::uint16_t flags = 0;
+  std::uint8_t spe = kMachineWide;
+  Component comp = Component::Diag;
+  EventKind kind = EventKind::Warning;
+
+  friend bool operator==(const CycleEvent&, const CycleEvent&) = default;
+};
+static_assert(std::is_trivially_copyable_v<CycleEvent>);
+
+class CycleObserver {
+ public:
+  virtual ~CycleObserver() = default;
+  virtual void on_cycle_begin(std::uint64_t /*cycle*/) {}
+  virtual void on_event(const CycleEvent& event) = 0;
+  virtual void on_cycle_end(std::uint64_t /*cycle*/) {}
+};
+
+// Fans events out to observers in the order they were added. It does not
+// allocate, and does not own its observers: they must outlive it.
+//
+// An event emitted between steps (a host action such as loading a program) is
+// stamped with the number of the next cycle to be simulated.
+class CycleEventStream {
+ public:
+  static constexpr std::size_t kMaxObservers = 8;
+
+  bool add_observer(CycleObserver& observer) {
+    if (count_ == kMaxObservers) return false;
+    observers_[count_++] = &observer;
+    return true;
+  }
+  // Lets an emitter skip building events nobody will receive.
+  bool enabled() const { return count_ != 0; }
+
+  void begin_cycle(std::uint64_t cycle) {
+    cycle_ = cycle;
+    for (std::size_t i = 0; i < count_; ++i) observers_[i]->on_cycle_begin(cycle);
+  }
+  void emit(CycleEvent event) {
+    event.cycle = cycle_;
+    for (std::size_t i = 0; i < count_; ++i) observers_[i]->on_event(event);
+  }
+  void end_cycle() {
+    for (std::size_t i = 0; i < count_; ++i) observers_[i]->on_cycle_end(cycle_);
+    ++cycle_;
+  }
+
+ private:
+  std::array<CycleObserver*, kMaxObservers> observers_{};
+  std::size_t count_ = 0;
+  std::uint64_t cycle_ = 0;
+};
+
+// Keeps every event in memory.
+class EventRecorder final : public CycleObserver {
+ public:
+  void on_event(const CycleEvent& event) override { events.push_back(event); }
+  std::vector<CycleEvent> events;
+};
+
+}  // namespace spu

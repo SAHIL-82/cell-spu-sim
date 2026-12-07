@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
 project(cell_spu_sim VERSION 0.0.0 LANGUAGES CXX)
 
+# Link each static library once (CMake 3.29+).
+if(POLICY CMP0156)
+  cmake_policy(SET CMP0156 NEW)
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -18,6 +23,7 @@ target_compile_options(spu_warnings INTERFACE
   -Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror)
 
 add_subdirectory(src/core)
+add_subdirectory(src/timing)
 
 include(CTest)
 if(BUILD_TESTING)

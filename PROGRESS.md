@@ -3,7 +3,7 @@
 | Phase | State |
 |---|---|
 | 0 Scaffold and references | **done** (2026-12-07) |
-| 1 State, vectors, Local Store, ELF, event stream | not started |
+| 1 State, vectors, Local Store, ELF, event stream | **done** (2026-12-07) |
 | 2 Decoder and integer semantics | not started |
 | 3 Soft-float | not started |
 | 4 Channels, MFC, isolation | not started |
@@ -35,9 +35,45 @@ Not yet built on Linux x86-64. One compiler warning comes from GoogleTest's own 
 - Channel, MMIO, event, status, MFC, FPSCR and ring tables were transcribed by hand; their tests
   check internal consistency, not the source documents.
 
-### Open decision (before Phase 5)
-
-PowerXCell 8i timing of `dfma`, `fesd`, `frds`, `fscrrd`: the handbook table says 13 cycles with a
-6-cycle stall; its text and GCC say double precision is fully pipelined.
-
 Spec differences found are listed in `references/PROVENANCE.md`.
+
+## Phase 1
+
+Delivered: `Vec128`, `LocalStore` (with bank/sub-array helpers), `SPEState`, the SPU ELF32 loader,
+`CycleEvent` / `CycleEventStream`, and `Machine` with its clock and `CycleSnapshot` (first code in
+`spu_timing`). `dfma` on `celledp` corrected to 9/0.
+
+Tests: 58, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan) and as x86-64 under Rosetta
+(ASan+UBSan). Still not built on Linux. The one compiler warning is in GoogleTest's sources.
+
+### Verified
+
+- Big-endian lanes, MSB-0 bits and preferred slots on both host architectures.
+- Load/store address masking, LSLR aliasing, wrap at the top of Local Store.
+- Status bits, queue depths and FPSCR implemented bits match `references/`.
+- ELF: every rejection reason; a failed load changes nothing; every truncation and 20,000 random
+  corruptions pass under the sanitizers.
+- Observing a run does not change its resulting state.
+
+### Edge cases
+
+- Program headers, offsets and sizes are checked in 64 bits: 32-bit sums could wrap.
+- Segments are never wrapped around Local Store, unlike run-time accesses.
+- Overlay executables (`PF_OVERLAY`) and overlapping segments are rejected, not half-loaded.
+- LSLR is truncated to 18 bits, so no value can index outside the array.
+
+### Limits
+
+- `step_cycle()` only advances the clock; no component is attached yet.
+- No SPU toolchain: the loader is tested with images from `tests/support/elf_writer.hpp`, not with
+  compiler output.
+- The mapping of addresses to particular sub-arrays is `assumed`; only the counts, banks and 1/8
+  activation come from the spec.
+- Host writes through `Machine::spe()` emit no events.
+- `SPEState` is data only. Channel counts, events and isolation behaviour are Phase 4.
+- `CycleSnapshot` copies all of each SPE, 256 KB of Local Store included.
+
+## Phase 5 notes
+
+- Cross-check `celledp` `fesd`, `frds`, `fscrrd` (13/6) against GCC `gcc/config/spu/spu.md`.
+- Model the 5-cycle same-channel retry with pipeline flush.

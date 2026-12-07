@@ -32,6 +32,19 @@ Do not break these without the user's agreement.
 8. **Provenance.** Every architectural or timing constant is tagged `spec` (PDF), `ref`
    (`references/`) or `assumed` (our model). Never present `assumed` as hardware fact.
 
+## Finalized decisions
+
+Do not reopen these without the user's agreement.
+
+- **Instruction set:** 199 opcodes in `opcodes.tsv`; aliases in `aliases.tsv` (the 5 names that
+  make up the spec's 204, plus `lr`); modifier forms in `modifier_forms.tsv`.
+- **Estimates:** `frest`/`frsqest` use RPCS3's 32/64-entry fraction tables.
+- **Channel retry (Phase 5):** a second access to the same channel within 5 cycles is retried with
+  a pipeline flush.
+- **PowerXCell 8i `dfma`:** 9 cycles, 0 issue stall (corrects handbook Table B-1).
+- **PowerXCell 8i `fesd`, `frds`, `fscrrd`:** 13 cycles, 6 stall, as printed. Phase 5 must
+  cross-check them against the `celledp` reservations in GCC's `gcc/config/spu/spu.md`.
+
 ## SPU conventions
 
 - Big-endian, MSB-0: bit 0 is the MSB; byte 0 of a register is the most significant.

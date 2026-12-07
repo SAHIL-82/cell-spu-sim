@@ -17,7 +17,16 @@ function(spu_add_test name)
   gtest_discover_tests(${name} PROPERTIES TIMEOUT 600)
 endfunction()
 
-spu_add_test(core_tests core/version_test.cpp)
+spu_add_test(core_tests
+  core/version_test.cpp
+  core/vec128_test.cpp
+  core/local_store_test.cpp
+  core/state_test.cpp
+  core/elf_loader_test.cpp)
+target_include_directories(core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+spu_add_test(timing_tests timing/machine_test.cpp)
+target_link_libraries(timing_tests PRIVATE spu_timing)
+target_include_directories(timing_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 spu_add_test(reference_tests
   references/tables_test.cpp
   references/estimate_lut_test.cpp)

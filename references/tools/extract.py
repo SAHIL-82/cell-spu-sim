@@ -109,6 +109,12 @@ for n, e in base.items():
     if want and lat not in (want, "N/A", "N/S"):
         problems.append(f"{n}: handbook latency {lat}, binutils unit {e['unit']}")
 
+# Decided correction (../PROVENANCE.md): Table B-1 prints 13/6 for dfma on
+# PowerXCell 8i; Table B-6 and its text show pipelined 9-cycle double precision.
+if timing.get("dfma", ("",) * 5)[3:] != ("13", "6"):
+    sys.exit("dfma erratum: handbook row is not the expected 13/6")
+timing["dfma"] = (*timing["dfma"][:3], "9", "0")
+
 with open(out / "opcodes.tsv", "w") as f:
     f.write("mnemonic\tformat\topcode_bits\topcode\topcode11\tpipe\tunit\t"
             "cell_latency\tcell_stall\tedp_latency\tedp_stall\tdeps\n")

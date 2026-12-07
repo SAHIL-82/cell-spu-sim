@@ -14,13 +14,15 @@ numbers only. binutils and GCC are GPLv3, RPCS3 and Linux are GPLv2.
 | CBEA | CBEA v1.02 (11 Oct 2007), <https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CBEA_v1.02_11Oct2007_pub.pdf> | `01650b0822955b83` |
 | PH | Cell BE / PowerXCell 8i Programming Handbook v1.11, <https://www.cresco.enea.it/LA1/cresco_sp14_ylichron/CBE-docs/CellBE_PXCell_Handbook_v1.11_12May08_pub.pdf> | `1c766d3a75fb75bb` |
 
+| EL | binutils `include/elf/{common.h,spu.h}` (`EM_SPU` = 23, `PF_OVERLAY` = 1 << 27) | files `50604a5f380e8deb`, `3d19c59de572eac2` |
+
 The `revision` of BU is the repository head at retrieval time; the file hash identifies the content.
 
 ## Tables
 
 | File | Sources | Check |
 |---|---|---|
-| `opcodes.tsv` | BU, checked against RP, ISA, PH B-1 | 199/199 agree on format width and opcode (BU, RP, ISA) and pipe (BU, PH) |
+| `opcodes.tsv` | BU, checked against RP, ISA, PH B-1 | 199/199 agree on format width and opcode (BU, RP, ISA) and pipe (BU, PH); one decided timing correction (`dfma`, below) |
 | `modifier_forms.tsv`, `aliases.tsv` | BU, PH | flag bits sit at instruction bits `flag_bits << 14` |
 | `fpscr.tsv` | ISA 9.3 | covers bits 0..127 exactly (tested) |
 | `frest_*_lut.tsv`, `frsqest_*_lut.tsv` | **RP only** | exponent tables match the required exponent; full-mantissa sweeps meet the ISA 1 ulp bound |
@@ -48,15 +50,18 @@ BU names the 4:10 field `C` and the 25:31 field `T`.
    and 64 (`frsqest`) fraction entries plus 256-entry exponent tables, not "128 entries".
    (ps3recomp carries a copy of RP's tables, so it is not independent.)
 3. **FPSCR.** Every range the PDF left open is simply unused in ISA 9.3.
-4. **PowerXCell 8i double precision.** PH B-1 lists `dfma`, `fesd`, `frds`, `fscrrd` as 13 cycles
-   with a 6-cycle stall on PowerXCell 8i, while other DP arithmetic is 9/0. PH's text says DP is
-   "fully pipelined and dual-issued". GCC 9 `spu.md` models all FPD as 9 for `celledp`.
-   `opcodes.tsv` records PH as printed. **Decision needed before Phase 5**; `dfma` in particular
-   looks like a missed table update (it lacks the revision mark its neighbours have), but that is
-   an inference.
+4. **PowerXCell 8i double precision.** PH Table B-1 lists `dfma`, `fesd`, `frds`, `fscrrd` as 13
+   cycles with a 6-cycle stall on PowerXCell 8i, while other DP arithmetic is 9/0. PH Table B-6 and
+   its text show DP at 9 cycles, "fully pipelined and dual-issued". Decided (2026-12-07):
+   - `dfma` is **9 cycles, 0 stall**, a correction of the B-1 row. It is the one place
+     `opcodes.tsv` differs from PH as printed (`tools/extract.py` applies it). Basis: B-6 and its
+     text, and the 12.8 GFLOPS/SPE peak (two DP fused multiply-adds per cycle at 3.2 GHz), which a
+     6-cycle stall cannot reach.
+   - `fesd`, `frds`, `fscrrd` stay **13/6 as printed**. Phase 5 must cross-check them against the
+     `celledp` reservations in GCC `gcc/config/spu/spu.md`.
 5. **Channel retry (not in the PDF).** PH B-1 note 4: a second `rdch`/`wrch`/`rchcnt` to the same
    channel (or among the event status/mask/ack channels) within 5 cycles is retried with a flush.
-   To be modeled in Phase 5.
+   Decided: modeled in Phase 5 as a 5-cycle retry plus pipeline flush.
 
 ## Latencies
 

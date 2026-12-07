@@ -85,6 +85,16 @@ TEST(Opcodes, PipesAndLatenciesMatchHandbookClasses) {
   EXPECT_EQ(op.at("dfa").at("edp_latency"), "9");
 }
 
+TEST(Opcodes, PowerXCell8iDoublePrecisionTimingMatchesDecisions) {
+  const auto op = opcodes_by_name();
+  const auto edp = [&](const char* name) {
+    return op.at(name).at("edp_latency") + "/" + op.at(name).at("edp_stall");
+  };
+  for (const char* name : {"dfa", "dfs", "dfm", "dfma", "dfms", "dfnma", "dfnms"})
+    EXPECT_EQ(edp(name), "9/0") << name;
+  for (const char* name : {"fesd", "frds", "fscrrd"}) EXPECT_EQ(edp(name), "13/6") << name;
+}
+
 TEST(Opcodes, ExactlyFiveInstructionsAreUnsupportedOnCell) {
   std::set<std::string> unsupported;
   for (const Row& r : read_tsv("opcodes.tsv"))

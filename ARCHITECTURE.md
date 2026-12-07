@@ -1,22 +1,23 @@
 # Architecture
 
-Status: approved; Phase 0 complete (see `PROGRESS.md`).
+Status: approved; Phase 1 complete (see `PROGRESS.md`).
 
 ## 1. Targets and layout
 
 ```
-include/spu/          public API: types.hpp state.hpp machine.hpp observer.hpp
+include/spu/          public API: types, local_store, fixed_queue, state, observer, elf_loader,
+                      machine
 src/core/             spu_core    (Layer 1)
-  vec128, local_store, spe_state, elf_loader
+  local_store, elf_loader   (Vec128 and SPEState are header-only)
   isa/                insn table, decoder, disassembler, encoder
   exec/               integer, loadstore, permute, branch, control, float
   softfloat/          f32_ext, estimate (frest/frsqest/fi), convert, f64, fpscr
   channel/            channels, events, decrementer, mailboxes, mmio, isolation
   mfc/                command queues, ordering, lists, atomics
 src/timing/           spu_timing  (Layer 2)
-  clock, ilb, hbr, issue, scoreboard, forwarding, pipes, ls_arbiter, ls_pipe,
+  machine (clock, snapshot), ilb, hbr, issue, scoreboard, forwarding, pipes, ls_arbiter, ls_pipe,
   mfc_engine, eib, mic
-src/trace/            spu_trace: event bus, snapshot, jsonl and binary exporters
+src/trace/            spu_trace: jsonl and binary exporters
 src/cli/              spu_cli
 tests/                one directory per module, plus tests/e2e
 references/           verified tables and provenance
@@ -33,19 +34,19 @@ struct Vec128 { alignas(16) std::array<uint8_t,16> b; };  // b[0] = most signifi
 
 struct SPEState {
   std::array<Vec128,128> gpr;
-  LocalStore ls;                 // 256 KB bytes, LSLR-masked
-  uint32_t pc, srr0, lslr, status, npc;
+  LocalStore ls;                 // 256 KB bytes and LSLR
+  uint32_t pc, srr0, status;     // SPU_NPC is a view of pc and the interrupt enable
   Fpscr fpscr;                   // 128 bits with reserved-bit mask
   bool interrupts_enabled;
-  ChannelFile channels;          // 31 channels, counts, mailboxes, signals
-  EventState events; Decrementer dec;
+  ChannelState channels;         // mailboxes, signals; counts follow queue occupancy
+  EventState events; Decrementer decrementer;
   MfcState mfc;                  // 16-entry SPU queue, 8-entry proxy queue, staged params
-  Reservation resv;              // line EA, valid, 128-byte data
-  IsolationState iso;
+  Reservation reservation;       // line EA, valid, 128-byte data
+  IsolationPhase isolation;
 };
 ```
 
-`SPEState` is self-contained (no globals). A `Machine` owns 1–8 of them, main storage, and a profile.
+`SPEState` is self-contained (no globals). A `Machine` (in `spu_timing`) owns 1–8 of them, the clock, a profile and, from Phase 4, main storage.
 
 **Instruction table.** One `constexpr` array of
 `{mnemonic, format, opcode, pipe, unit, latency[profile], reads, writes, handler}`, expanded at
@@ -115,10 +116,10 @@ the next ones, so SPE index order cannot leak into results.
 | channel, SPR | odd | 6 | ref |
 | branch hint | odd | 15 | ref |
 
-Per-instruction values are in `references/opcodes.tsv`. Open before Phase 5: the handbook lists
-`dfma`, `fesd`, `frds`, `fscrrd` as 13 cycles / 6 stall on PowerXCell 8i
-(`references/PROVENANCE.md`). The handbook also retries a channel instruction issued within 5 cycles
-of another to the same channel; the issue logic must model that flush.
+Per-instruction values are in `references/opcodes.tsv`. On `celledp`, `dfma` is 9/0 (a decided
+correction of the handbook) and `fesd`, `frds`, `fscrrd` are 13/6 as printed, to be cross-checked
+against GCC `spu.md` in Phase 5. The issue logic must also model the handbook's retry: a channel
+instruction within 5 cycles of another to the same channel is retried with a pipeline flush.
 
 ### 4.4 Local Store
 
@@ -151,7 +152,7 @@ struct CycleEvent {          // fixed-size POD
   uint64_t cycle;
   uint8_t  spe;              // 0xFF = machine-wide
   Component comp;            // Fetch Ilb Hbr Issue RegFile Forward Pipe Branch Ls Channel
-                             // Event Dec Mfc Eib Mic Mmio Iso Diag
+                             // Event Dec Mfc Eib Mic Mmio Iso Loader Diag
   EventKind kind;
   uint16_t flags;
   uint32_t pc, insn;
@@ -165,7 +166,7 @@ class CycleObserver { virtual void on_event(const CycleEvent&) = 0; /* begin/end
 Event kinds include: `FetchRequest/Beat`, `HintState`, `Issue`, `Stall(reason)`, `RegRead`,
 `Bypass(port, producer)`, `StageEnter`, `RegWrite(old, new)`, `Flush`, `LsGrant`, `LsDeny`,
 `LsStage`, `ChannelRead/Write/Block`, `EventRaise/Ack`, `DecTick`, `DmaState`, `EibGrant`, `EibHop`,
-`ReservationSet/Lost`, `StatusChange`, `Warning`.
+`ReservationSet/Lost`, `StatusChange`, `Warning`, `SegmentLoad`, `PcSet`.
 
 `CycleSnapshot` is a read-only copy of all latches, queues, rings and arbiters at the end of cycle T.
 

@@ -1,0 +1,21 @@
+#include "spu/machine.hpp"
+
+namespace spu {
+
+std::optional<Machine> Machine::create(const MachineConfig& config) {
+  if (config.spe_count < 1 || config.spe_count > kMaxSpes) return std::nullopt;
+  return Machine(config);
+}
+
+ElfError Machine::load_elf(unsigned spe_index, std::span<const std::uint8_t> image) {
+  return spu::load_elf(image, spes_.at(spe_index), &events_,
+                       static_cast<std::uint8_t>(spe_index));
+}
+
+void Machine::step_cycle() {
+  events_.begin_cycle(cycle_);
+  events_.end_cycle();
+  ++cycle_;
+}
+
+}  // namespace spu
