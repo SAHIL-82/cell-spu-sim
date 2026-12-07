@@ -6,7 +6,7 @@
 | 1 State, vectors, Local Store, ELF, event stream | **done** (2026-12-07) |
 | 2 Decoder and integer semantics | **done** (2026-12-07) |
 | 3 Soft-float | **done** (2026-12-07) |
-| 4 Channels, MFC, isolation | not started |
+| 4 Channels, MFC, isolation | **done** (2026-12-07) |
 | 5 SPU timing | not started |
 | 6 Multi-SPE, EIB, MIC | not started |
 | 7 CLI and end-to-end | not started |
@@ -172,6 +172,58 @@ and configuration fails if an estimate table has the wrong number of rows.
 - The estimate tables still have one source (RPCS3).
 - The unmodeled conversion range comes from the project spec's account of third-party probes; the
   probes themselves were not retrieved.
+
+## Phase 4
+
+Delivered: `ChannelUnit` (channels 0-30), event facility, decrementer, SPU interrupts, mailboxes,
+signals, problem-state and privilege-2 MMIO, main storage with aliased SPE areas, the SPU and proxy
+MFC queues (single, list, stall-and-notify, atomic), and the isolation state machine. All 199
+instructions now execute. `Machine::step_cycle()` drives the MFCs, isolation and decrementers.
+
+Tests: 207, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
+x86-64 since Phase 3's review fixes.
+
+### Verified (against CBEA / PH text and `references/`)
+
+- Every channel's direction, initial count and blocking; reserved channels.
+- Mailbox depths and overrun; signal overwrite/OR; event pending, mask, ack and count.
+- `Tm` acknowledgment: stops the decrementer only when `Tm` is masked, pending or not.
+- DMA size and alignment faults; fence, tag barrier, `barrier`; tag status immediate/any/all.
+- Lists up to 2,048 elements, stall-and-notify and resume; proxy sequence and status codes.
+- `getllar`/`putllc` contention among 4 SPEs, `Lr` from PPE, DMA and `putqlluc` writes.
+- Isolation access blocking and erasure; snapshots identical with and without observers.
+
+Where the sources disagree with the PDF: `references/PROVENANCE.md` items 8-15.
+
+### Edge cases
+
+- A full inbound mailbox overwrites its newest entry, not its oldest.
+- Channel data and count are separate state: the context-restore facility writes them separately.
+- Immediate atomics occupy a queue slot but are not queued or tagged.
+- A short list element takes the EA's offset within the quadword; the next starts on a quadword.
+- The stall flag on the last list element is ignored.
+- A proxy-queue fault suspends both queues; an SPU-queue fault only its own.
+
+### Assumed behaviour
+
+- MFC: one action per step, round-robin among eligible commands, SPE index order within a cycle,
+  128-byte packets bounded by EA lines, multisource sync done at the next step.
+- Decrementer period 40 SPU cycles; SPE area base `0x20000000000`; isolated area below `0x3E000`.
+- Atomics ignore the low 7 address bits; `putlluc` and `putqlluc` drop the own reservation; so does
+  the owner's DMA put to the line (without `Lr`).
+- Blocked external accesses to an isolated area read zeros and drop writes.
+- Reserved tag-update condition 3 is ignored; reading an empty outbound mailbox gives 0.
+
+### Limits
+
+- Nothing compared with hardware or RPCS3.
+- No MMU: effective addresses are flat. No PPE interrupt delivery or interrupt status registers.
+- `MFC_CNTL` and class registers are absent from `mmio.tsv`; fault recovery is
+  `Machine::purge_mfc`. SL1 cache commands (`sdcr*`) are rejected as invalid.
+- SPU stores (`stqd` etc.) into a line reserved through the Local Store alias do not break the
+  reservation.
+- Isolated loading uses a host-supplied authenticator; there is no RNG or persistent storage.
+- `CycleSnapshot` also copies main storage (1 MiB by default).
 
 ## Phase 5 notes
 

@@ -32,6 +32,7 @@ enum class ElfError : std::uint8_t {
   OverlappingSegments,
   MisalignedEntry,
   EntryOutsideLocalStore,
+  Isolated,  // Machine only: the SPE's Local Store is closed to the host
 };
 
 std::string_view to_string(ElfError error);

@@ -67,6 +67,18 @@ void start(SPEState& spe, const StepOptions& options) {
 
 StepResult step_insn(SPEState& spe, const StepOptions& options) {
   if ((spe.status & status::kRunning) == 0) return StepResult::NotRunning;
+  // The isolated load and exit functions own the SPU while they run.
+  if (spe.isolation == IsolationPhase::Loading || spe.isolation == IsolationPhase::Exiting)
+    return StepResult::NotRunning;
+
+  // An enabled event with interrupts on: save the PC and go to address 0.
+  if (spe.interrupts_enabled && spe.events.count != 0) {
+    const Emitter taken(options, spe.pc, 0, spe.instructions);
+    taken(Component::Branch, EventKind::Interrupt, {spe.pc, 0, 0, 0});
+    spe.srr0 = spe.pc;
+    spe.pc = 0;
+    spe.interrupts_enabled = false;
+  }
 
   const std::uint32_t lslr = spe.ls.lslr();
   const std::uint32_t pc = spe.pc & lslr & ~3u;
@@ -107,6 +119,7 @@ StepResult step_insn(SPEState& spe, const StepOptions& options) {
 
     if (result == ChannelStatus::Blocked) {
       emit(Component::Channel, EventKind::ChannelBlock, {r.channel, 0, 0, 0});
+      set_status(spe, spe.status | status::kWaitingForChannel, emit);
       return StepResult::ChannelBlocked;
     }
     if (result == ChannelStatus::Invalid) {
@@ -120,6 +133,8 @@ StepResult step_insn(SPEState& spe, const StepOptions& options) {
         emit(Component::Channel, EventKind::ChannelRead, {r.channel, value, 0, 0});
     }
   }
+
+  set_status(spe, spe.status & ~status::kWaitingForChannel, emit);
 
   if (r.mem == MemOp::Load) {
     r.rt = spe.ls.read_quad(r.address);
@@ -184,6 +199,9 @@ StepResult step_insn(SPEState& spe, const StepOptions& options) {
 
   spe.pc = r.next_pc;
   ++spe.instructions;
+  // Single-step mode stops after every instruction (SPU_PrivCntl[S]).
+  const bool stepped = (spe.control.priv_cntl & 1u) != 0;
+  if (stepped) stopped_status |= status::kSingleStep;
   if (stopped_status != 0)
     set_status(spe, (spe.status & kIsolationBits) | stopped_status, emit);
 

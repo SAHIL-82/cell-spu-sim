@@ -35,6 +35,12 @@ target_include_directories(core_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 spu_add_test(timing_tests timing/machine_test.cpp)
 target_link_libraries(timing_tests PRIVATE spu_timing)
 target_include_directories(timing_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+spu_add_test(system_tests
+  system/channel_test.cpp
+  system/mfc_test.cpp
+  system/control_test.cpp)
+target_link_libraries(system_tests PRIVATE spu_timing)
+target_include_directories(system_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 spu_add_test(e2e_tests e2e/kernel_test.cpp)
 target_link_libraries(e2e_tests PRIVATE spu_timing)
 target_include_directories(e2e_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

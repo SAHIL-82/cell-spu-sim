@@ -1,15 +1,16 @@
 #pragma once
 
 #include <array>
+#include <cassert>
+#include <cstddef>
 #include <cstdint>
 
 #include "spu/fixed_queue.hpp"
 #include "spu/local_store.hpp"
 #include "spu/types.hpp"
 
-// Architectural state of one SPE. Data only: the instructions, channels and MFC
-// that act on it arrive in later phases. Channel counts are not stored where
-// they follow from a queue's occupancy.
+// Architectural state of one SPE. Data only: exec.hpp, channels.hpp and
+// system.hpp act on it.
 namespace spu {
 
 // SPU_Status bits (ref: spu_status.tsv).
@@ -30,6 +31,14 @@ inline constexpr std::uint32_t kIsolatedExitStatus = 0x400;
 inline constexpr std::size_t kInMboxDepth = 4;
 inline constexpr std::size_t kMfcQueueDepth = 16;
 inline constexpr std::size_t kMfcProxyQueueDepth = 8;  // spec
+
+// Event bits (ref: events.tsv).
+namespace event {
+inline constexpr std::uint32_t kMs = 0x1000, kA = 0x0800, kLr = 0x0400, kS1 = 0x0200,
+                               kS2 = 0x0100, kLe = 0x0080, kMe = 0x0040, kTm = 0x0020,
+                               kMb = 0x0010, kQv = 0x0008, kSn = 0x0002, kTg = 0x0001;
+inline constexpr std::uint32_t kAll = 0x1FFB;
+}  // namespace event
 
 // 128-bit FP status and control register. Unused bits read as zero.
 class Fpscr {
@@ -59,14 +68,44 @@ class Fpscr {
   Vec128 value_{};
 };
 
-// Mailboxes and signal notification. A one-entry queue is a value plus its
-// "present" flag.
+// A channel's data and count, kept apart because privileged software restores
+// them separately (CBEA 16.3). Oldest entry first.
+template <std::size_t N>
+struct ChannelFifo {
+  std::array<std::uint32_t, N> data{};
+  std::uint32_t count = 0;  // entries present
+
+  static constexpr std::size_t capacity() { return N; }
+  std::size_t size() const { return count; }
+  bool empty() const { return count == 0; }
+  bool full() const { return count >= N; }
+  std::uint32_t front() const { return data[0]; }
+  // Returns false, changing nothing, when full.
+  bool push(std::uint32_t value) {
+    if (full()) return false;
+    data[count++] = value;
+    return true;
+  }
+  std::uint32_t pop() {
+    assert(count != 0);
+    const std::uint32_t value = data[0];
+    for (std::size_t i = 1; i < N; ++i) data[i - 1] = data[i];
+    data[N - 1] = 0;
+    --count;
+    return value;
+  }
+
+  friend bool operator==(const ChannelFifo&, const ChannelFifo&) = default;
+};
+
+// Mailboxes and signal notification. For the outbound mailboxes `count` is the
+// occupancy; their channel count is the free space.
 struct ChannelState {
-  FixedQueue<std::uint32_t, kInMboxDepth> in_mbox;
-  FixedQueue<std::uint32_t, 1> out_mbox;
-  FixedQueue<std::uint32_t, 1> out_intr_mbox;
-  FixedQueue<std::uint32_t, 1> signal1;
-  FixedQueue<std::uint32_t, 1> signal2;
+  ChannelFifo<kInMboxDepth> in_mbox;
+  ChannelFifo<1> out_mbox;
+  ChannelFifo<1> out_intr_mbox;
+  ChannelFifo<1> signal1;
+  ChannelFifo<1> signal2;
 
   friend bool operator==(const ChannelState&, const ChannelState&) = default;
 };
@@ -74,7 +113,7 @@ struct ChannelState {
 struct EventState {
   std::uint32_t pending = 0;
   std::uint32_t mask = 0;
-  bool count = false;  // SPU_RdEventStat channel count
+  std::uint32_t count = 0;  // SPU_RdEventStat channel count, 0 or 1
 
   friend bool operator==(const EventState&, const EventState&) = default;
 };
@@ -86,34 +125,78 @@ struct Decrementer {
   friend bool operator==(const Decrementer&, const Decrementer&) = default;
 };
 
+// Parameters of an MFC command as written; checked when the MFC processes it.
 struct MfcCommand {
   std::uint32_t lsa = 0;
   std::uint32_t eah = 0;
   std::uint32_t eal = 0;  // list commands: Local Store address of the list
   std::uint32_t size = 0;
-  std::uint8_t tag = 0;
-  std::uint8_t opcode = 0;
+  std::uint32_t tag = 0;
+  std::uint16_t opcode = 0;
   std::uint8_t tclass = 0;
   std::uint8_t rclass = 0;
-  std::uint64_t id = 0;  // for traces
+  std::uint64_t id = 0;  // enqueue order, and the trace sequence number
 
   friend bool operator==(const MfcCommand&, const MfcCommand&) = default;
 };
 
+enum class MfcStage : std::uint8_t {
+  Queued,       // not yet checked, or waiting for ordering
+  ListFetch,    // next list element is to be read from Local Store
+  Transfer,     // moving packets of the current transfer or element
+  StallNotify,  // waiting for MFC_WrListStallAck
+};
+
+// One queue slot and the progress of its command.
+struct MfcEntry {
+  MfcCommand cmd;
+  MfcStage stage = MfcStage::Queued;
+  std::uint64_t ea = 0;        // start of the current transfer or element
+  std::uint32_t lsa = 0;       // start of its Local Store side
+  std::uint32_t size = 0;      // its length
+  std::uint32_t done = 0;      // bytes moved
+  std::uint32_t list_addr = 0;  // LS address of the next element
+  std::uint32_t list_left = 0;  // list bytes not yet fetched
+  bool stall_after = false;     // the current element has the stall-and-notify flag
+
+  friend bool operator==(const MfcEntry&, const MfcEntry&) = default;
+};
+
+enum class MfcFault : std::uint8_t {
+  None,
+  Alignment,       // DMA or list alignment or size error
+  InvalidCommand,  // opcode, tag, or a command the queue does not accept
+  AtomicPending,   // second immediate atomic command while one is pending
+  Storage,         // effective address maps to nothing
+};
+
 struct MfcState {
   MfcCommand staged;  // parameters written so far through channels
-  FixedQueue<MfcCommand, kMfcQueueDepth> queue;
-  FixedQueue<MfcCommand, kMfcProxyQueueDepth> proxy_queue;
+  FixedQueue<MfcEntry, kMfcQueueDepth> queue;
+  FixedQueue<MfcEntry, kMfcProxyQueueDepth> proxy_queue;
+  // getllar, putllc or putlluc awaiting execution. It uses a queue slot.
+  FixedQueue<MfcCommand, 1> atomic;
 
   std::uint32_t tag_mask = 0;
-  FixedQueue<std::uint32_t, 1> tag_update;  // pending update condition
-  FixedQueue<std::uint32_t, 1> tag_status;
-  FixedQueue<std::uint32_t, 1> list_stall_status;
-  FixedQueue<std::uint32_t, 1> atomic_status;
-  bool ms_sync_pending = false;
+  std::uint32_t tag_update = 0;  // pending condition: 0 none, 1 any, 2 all
+  ChannelFifo<1> tag_status;
+  ChannelFifo<1> list_stall_status;
+  ChannelFifo<1> atomic_status;
+  bool ms_sync_pending = false;       // channel 9
+  bool ms_sync_mmio_pending = false;  // MFC_MSSync; independent of the channel
 
+  MfcCommand proxy_staged;
+  std::uint32_t proxy_step = 0;  // position in the MMIO enqueue sequence
   std::uint32_t proxy_query_type = 0;
   std::uint32_t proxy_query_mask = 0;
+
+  bool queue_suspended = false;
+  bool proxy_suspended = false;
+  MfcFault fault = MfcFault::None;
+  std::uint64_t fault_id = 0;
+
+  std::uint64_t next_id = 1;
+  std::uint64_t last_served = 0;  // round-robin position (assumed policy)
 
   friend bool operator==(const MfcState&, const MfcState&) = default;
 };
@@ -126,7 +209,19 @@ struct Reservation {
   friend bool operator==(const Reservation&, const Reservation&) = default;
 };
 
-enum class IsolationPhase : std::uint8_t { Normal, Loading, Isolated, Exiting };
+// CBEA figure 11-1. Running or stopped within a phase is SPU_Status[R].
+enum class IsolationPhase : std::uint8_t { Normal, Loading, LoadFailed, Isolated, Exiting };
+
+// SPU_PrivCntl, SPU_RunCntl and SPU_Cfg as last written.
+struct ControlState {
+  std::uint32_t run_cntl = 0;
+  std::uint32_t priv_cntl = 0;  // bit 0 single step, bit 2 isolation load enable
+  std::uint32_t cfg = 0;        // bit 0 signal 1 OR mode, bit 1 signal 2
+  std::uint32_t channel_index = 0;
+  std::uint32_t channel_cursor = 0;  // FIFO entry of the channel access facility
+
+  friend bool operator==(const ControlState&, const ControlState&) = default;
+};
 
 struct SPEState {
   std::array<Vec128, kNumGprs> gpr{};
@@ -141,6 +236,7 @@ struct SPEState {
   Decrementer decrementer;
   MfcState mfc;
   Reservation reservation;
+  ControlState control;
   IsolationPhase isolation = IsolationPhase::Normal;
   std::uint64_t instructions = 0;  // instructions completed; the trace sequence number
 

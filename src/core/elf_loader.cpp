@@ -96,6 +96,7 @@ std::string_view to_string(ElfError error) {
     case ElfError::OverlappingSegments: return "loadable segments overlap";
     case ElfError::MisalignedEntry: return "entry point is not 4-byte aligned";
     case ElfError::EntryOutsideLocalStore: return "entry point is outside Local Store";
+    case ElfError::Isolated: return "the SPE is isolated";
   }
   return "unknown error";
 }

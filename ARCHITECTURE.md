@@ -1,19 +1,20 @@
 # Architecture
 
-Status: approved; Phase 3 complete (see `PROGRESS.md`).
+Status: approved; Phase 4 complete (see `PROGRESS.md`).
 
 ## 1. Targets and layout
 
 ```
 include/spu/          public API: types, local_store, fixed_queue, state, observer, elf_loader,
-                      machine
+                      exec, channels, system, machine
 src/core/             spu_core    (Layer 1)
   local_store, elf_loader   (Vec128 and SPEState are header-only)
   isa/                decoder (holds the table), disassembler (the test encoder is spu/encoder.hpp)
   exec/               execute, step, integer, permute, loadstore, branch, control, float
   softfloat/          f32_ext, estimate (frest/frsqest/fi), convert, f64 (FPSCR layout in the header)
-  channel/            channels, events, decrementer, mailboxes, mmio, isolation
-  mfc/                command queues, ordering, lists, atomics
+  channel/            channels, events (with the decrementer), mmio, isolation
+  mfc/                queues (tag status), storage (RAM, aliases, snoop), engine (ordering,
+                      lists, atomics)
 src/timing/           spu_timing  (Layer 2)
   machine (clock, snapshot), ilb, hbr, issue, scoreboard, forwarding, pipes, ls_arbiter, ls_pipe,
   mfc_engine, eib, mic
@@ -46,7 +47,7 @@ struct SPEState {
 };
 ```
 
-`SPEState` is self-contained (no globals). A `Machine` (in `spu_timing`) owns 1–8 of them, the clock, a profile and, from Phase 4, main storage.
+`SPEState` is self-contained (no globals). A `Machine` (in `spu_timing`) owns 1–8 of them, the clock, a profile and main storage. Core acts on them through a `System` view (`spu/system.hpp`).
 
 **Instruction table.** `cmake/GenerateIsa.cmake` turns `opcodes.tsv`, `aliases.tsv` and
 `modifier_forms.tsv` into `spu/isa_tables.inc` at configure time. From it come the `Opcode` enum,
@@ -81,6 +82,9 @@ A differential test runs every program in both modes and requires identical arch
 ## 4. Timing engine
 
 ### 4.1 Clock order
+
+Until Phase 5/6, `step_cycle()` runs only the MFCs (SPE index order, `assumed`; reservations are
+broken at the write that causes it), the isolation functions and the decrementers. The target order:
 
 `Machine::step_cycle()` runs fixed phases. Components read the previous cycle's latches and write
 the next ones, so SPE index order cannot leak into results.

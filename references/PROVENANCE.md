@@ -18,6 +18,9 @@ numbers only. binutils and GCC are GPLv3, RPCS3 and Linux are GPLv2.
 | BU2 | binutils `opcodes/spu-dis.c` (disassembly syntax) | `cdf65c83b377`; `277b8618061fa0d5` |
 | EL | binutils `include/elf/{common.h,spu.h}` (`EM_SPU` = 23, `PF_OVERLAY` = 1 << 27) | files `50604a5f380e8deb`, `3d19c59de572eac2` |
 | FPU | Mueller et al., "The Vector Floating-Point Unit in a Synergistic Processor Element of a CELL Processor", ARITH-17 (2005), <https://www.acsel-lab.com/arithmetic/arith17/papers/ARITH17_Mueller.pdf> | `8b30c2b0ec1e5a8f` |
+| LX2 | Linux `arch/powerpc/platforms/cell/spufs/hw_ops.c` (`SPU_RUNCNTL_ISOLATE` use) | `292ac9b693fa`; `53f74ce210b7333e` |
+
+CBEA chapters 7, 8, 9, 11, 16 and PH 5, 6.2, 17, 19 were the source for Phase 4 behaviour.
 
 The `revision` of BU is the repository head at retrieval time; the file hash identifies the content.
 
@@ -72,6 +75,24 @@ BU names the 4:10 field `C` and the 25:31 field `T`.
 7. **`1/0`.** The PDF says reciprocal estimation of zero gives `0x7FFFFFFF`. In ISA p. 215 that is
    the result of the `frest`, `fi`, Newton-Raphson sequence, not of `frest`, whose result is the
    base-and-step word from the table.
+
+## Channel, MFC and isolation differences (Phase 4)
+
+8. **Reserved channels.** ISA, CBEA and the PDF: `rdch`/`wrch` stop the SPU. PH 17.1.3: Cell/B.E.
+   and PowerXCell 8i do not (reads give 0, writes are dropped). We stop, as the PDF asks.
+9. **`SPU_RunCntl`.** CBEA 8.5.1: `10` is isolation *exit*, `11` isolation *load*. The PDF calls 2
+   "Isolate". Linux's `SPU_RUNCNTL_ISOLATE` = 2 is a bit it ORs with RUNNABLE (LX2). CBEA is
+   implemented.
+10. **Isolated pause.** CBEA figure 11-1 lets `00` stop an isolated SPU. The PDF disables
+    supervisory pause. We follow the PDF; `10` is therefore accepted while running.
+11. **Failed isolated load.** The PDF says it recovers out of isolation; CBEA has a Load Failed
+    state that stays isolated until an exit request. CBEA is implemented.
+12. **`MFC_RdTagMask` count.** The PDF's table reads "Always 0"; CBEA 9.3.4 says `rchcnt` gives 1.
+13. **List 4 GB boundary.** The PDF says buffers cannot cross it; CBEA 7.4 says element start
+    addresses share `EAH` but a transfer may cross.
+14. **`Lr` on a second `getllar`.** CBEA 7.8.1 says it "can cause" the event; 9.12.10 and the
+    status description say local actions never do. No event is raised.
+15. **Alignment errors** raise a PPE interrupt. There is no SPU event bit for them.
 
 ## Latencies
 

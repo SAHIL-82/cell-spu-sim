@@ -9,12 +9,14 @@
 #include "spu/exec.hpp"
 #include "spu/observer.hpp"
 #include "spu/state.hpp"
+#include "spu/system.hpp"
 
 namespace spu {
 
 struct MachineConfig {
   Profile profile = Profile::Cell;
   unsigned spe_count = 1;  // 1..kMaxSpes
+  SystemConfig system{};
 };
 
 // A copy of everything in the machine between two cycles. Pipeline latches,
@@ -23,6 +25,7 @@ struct CycleSnapshot {
   std::uint64_t cycle = 0;  // cycles completed
   Profile profile = Profile::Cell;
   std::vector<SPEState> spes;
+  std::vector<std::uint8_t> main_storage;
 
   friend bool operator==(const CycleSnapshot&, const CycleSnapshot&) = default;
 };
@@ -52,18 +55,42 @@ class Machine {
   void start(unsigned spe_index);
   StepResult step_insn(unsigned spe_index);
 
-  // Advances the clock by one SPU cycle. No components are attached to the
-  // clock yet, so nothing else changes.
+  // Advances the clock by one SPU cycle: MFC engines, then isolation, then
+  // decrementers. SPUs do not execute on the clock yet (Phase 5).
   void step_cycle();
 
-  CycleSnapshot snapshot() const { return {cycle_, profile_, spes_}; }
+  // The PPE's side: MMIO registers and main storage (aliased Local Stores
+  // included). spe() above is a debugger's view that bypasses isolation.
+  std::uint32_t mmio_read(unsigned spe_index, MmioArea area, std::uint32_t offset);
+  void mmio_write(unsigned spe_index, MmioArea area, std::uint32_t offset, std::uint32_t value);
+  bool read_storage(std::uint64_t ea, std::span<std::uint8_t> out);
+  bool write_storage(std::uint64_t ea, std::span<const std::uint8_t> in);
+  std::uint64_t ls_alias(unsigned spe_index) const {
+    return config_.spe_base + spe_index * kSpeStride;
+  }
+  void purge_mfc(unsigned spe_index);
+  // Not owned; must outlive the machine.
+  void set_authenticator(IsolationAuthenticator* authenticator) {
+    authenticator_ = authenticator;
+  }
+
+  CycleSnapshot snapshot() const { return {cycle_, profile_, spes_, ram_}; }
 
  private:
   explicit Machine(const MachineConfig& config)
-      : profile_(config.profile), spes_(config.spe_count) {}
+      : profile_(config.profile),
+        spes_(config.spe_count),
+        ram_(config.system.main_storage_bytes),
+        config_(config.system) {}
+
+  System system() { return {spes_, ram_, &events_, config_, authenticator_}; }
+  void check_index(unsigned spe_index) const { static_cast<void>(spes_.at(spe_index)); }
 
   Profile profile_;
   std::vector<SPEState> spes_;
+  std::vector<std::uint8_t> ram_;
+  SystemConfig config_;
+  IsolationAuthenticator* authenticator_ = nullptr;
   CycleEventStream events_;
   std::uint64_t cycle_ = 0;
 };

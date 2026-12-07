@@ -15,7 +15,14 @@ add_library(spu_core STATIC
   softfloat/f32_ext.cpp
   softfloat/estimate.cpp
   softfloat/convert.cpp
-  softfloat/f64.cpp)
+  softfloat/f64.cpp
+  channel/channels.cpp
+  channel/events.cpp
+  channel/mmio.cpp
+  channel/isolation.cpp
+  mfc/queues.cpp
+  mfc/storage.cpp
+  mfc/engine.cpp)
 target_include_directories(spu_core PUBLIC
   ${PROJECT_SOURCE_DIR}/include
   ${PROJECT_BINARY_DIR}/generated)

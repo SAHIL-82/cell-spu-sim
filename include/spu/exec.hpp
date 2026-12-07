@@ -56,7 +56,7 @@ ExecResult execute(const DecodedInsn& insn, const Operands& operands, const Exec
 
 enum class ChannelStatus : std::uint8_t { Ok, Blocked, Invalid };
 
-// Phase 4 boundary: rdch, wrch and rchcnt act through this.
+// rdch, wrch and rchcnt act through this; ChannelUnit (channels.hpp) is the SPE's.
 class ChannelInterface {
  public:
   virtual ~ChannelInterface() = default;
@@ -76,8 +76,8 @@ enum class StepResult : std::uint8_t {
   Ok,
   Stopped,         // this instruction stopped the SPU (see SPEState::status)
   NotRunning,      // nothing was executed
-  Unimplemented,   // nothing changed: channel instruction (Phase 4)
-  ChannelBlocked,  // nothing changed: retry later
+  Unimplemented,   // nothing changed: channel instruction without a ChannelInterface
+  ChannelBlocked,  // only the waiting status bit changed: retry later
 };
 
 // Host action: clears the stop reason and code and sets the running bit. The
