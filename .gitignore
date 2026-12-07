@@ -1,0 +1,7 @@
+build/
+.cache/
+*.o
+*.a
+*.dSYM/
+compile_commands.json
+.DS_Store
