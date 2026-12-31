@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Ubuntu / GCC 13, os: ubuntu-24.04, cxx: g++-13 }
+          - { name: Ubuntu / Clang, os: ubuntu-24.04, cxx: clang++ }
+          - { name: macOS / Apple Clang, os: macos-26, cxx: /usr/bin/clang++ }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Configure
+        run: |
+          ${{ matrix.cxx }} --version
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+
+      - name: Build
+        run: cmake --build build -j 4
+
+      - name: C++ tests
+        run: ctest --test-dir build -j 4 --output-on-failure --no-tests=error
+
+      # The viewer is checked against traces from the simulator just built.
+      - name: Web tests
+        working-directory: web
+        run: |
+          npm ci
+          npm run traces
+          npm test
