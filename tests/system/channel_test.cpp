@@ -42,7 +42,9 @@ TEST(ChannelMap, DirectionsAndReservedChannelsFollowTheTable) {
       if (legal) continue;
       EXPECT_EQ(status, ChannelStatus::Ok) << ch;
       EXPECT_EQ(spe, SPEState{}) << ch;
-      if (!write) EXPECT_EQ(v, 0u) << ch;
+      if (!write) {
+        EXPECT_EQ(v, 0u) << ch;
+      }
     }
   }
 }
@@ -58,8 +60,9 @@ TEST(ChannelMap, InitialCountsAndBlockingFollowTheTable) {
     if (std::set<unsigned>{0, 3, 4, 24, 25, 27, 29}.contains(ch)) expected = 0;
     if (ch == 21) expected = 16;
     EXPECT_EQ(r.cnt(ch), expected) << ch;
-    if (row.at("access") == "R")
+    if (row.at("access") == "R") {
       EXPECT_EQ(r.blocks(ch), row.at("blocking") == "yes") << ch;
+    }
   }
   for (unsigned ch = 31; ch < 128; ++ch) EXPECT_EQ(r.cnt(ch), 0u);
 }

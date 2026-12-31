@@ -138,7 +138,9 @@ TEST(Eib, EveryPairTakesTheShortWayRound) {
   check_rings(r);
   for (unsigned a = 0; a < 8; ++a)
     for (unsigned b = 0; b < 8; ++b)
-      if (a != b) EXPECT_EQ(r.ls(0x2000 + 128 * a, 128, b), pattern(128, a));
+      if (a != b) {
+        EXPECT_EQ(r.ls(0x2000 + 128 * a, 128, b), pattern(128, a));
+      }
 }
 
 TEST(Eib, ThreeFlowsShareARingAndTheCommandBusCapsTheAggregate) {
