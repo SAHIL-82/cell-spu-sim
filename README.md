@@ -1,4 +1,6 @@
-# cell-spu-sim — Bit-Exact, Cycle-Accurate Cell/B.E. & PowerXCell 8i SPU Simulator
+# cell-spu-sim — Bit-Exact, Cycle-Level Cell/B.E. & PowerXCell 8i SPU Simulator
+
+[![CI](https://github.com/SAHIL-82/cell-spu-sim/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SAHIL-82/cell-spu-sim/actions/workflows/ci.yml)
 
 Simulates 1–8 SPEs of the Cell/B.E. (`--profile=cell`) or PowerXCell 8i (`--profile=celledp`):
 all 199 SPU instructions with integer-only floating point, channels, the MFC, and a cycle model of
@@ -204,4 +206,8 @@ std::cout << spu::format_timing_report(timing, 1, machine.profile());
 - **Nothing has been compared with Cell hardware, IBM's `spu_timing`, or an RPCS3 run.** Parts of
   the model are marked `assumed`, notably the 62 EIB command stages, MFC internal timing and the
   missing atomic cache.
-- Built and tested on macOS arm64 only. Linux x86-64 is a target but has not been built.
+- CI builds and tests on Linux x86-64 (GCC 13, Clang) and macOS arm64 (Apple Clang).
+
+## License
+
+[MIT](LICENSE)
