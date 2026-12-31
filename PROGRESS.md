@@ -11,13 +11,17 @@
 | 6 Multi-SPE, EIB, MIC | **done** (2026-12-07) |
 | 7 CLI and end-to-end | **done** (2026-12-07), awaiting review |
 
+Since 2026-12-31, CI builds the project and runs all C++ and web tests on Linux x86-64 (GCC 13,
+Clang) and macOS arm64 (Apple Clang), without sanitizers. The test counts under each phase are from
+local runs at the time.
+
 ## Phase 0
 
 Delivered: CMake/C++20 scaffold (`spu_core` holds only a version function), GoogleTest 1.17.0,
 `CLAUDE.md`, `ARCHITECTURE.md`, and `references/` with provenance.
 
 Tests: 18, all passing in the RelWithDebInfo and ASan+UBSan builds (macOS arm64, Apple clang 21).
-Not yet built on Linux x86-64. One compiler warning comes from GoogleTest's own sources.
+One compiler warning comes from GoogleTest's own sources.
 
 ### Verified
 
@@ -44,7 +48,7 @@ Delivered: `Vec128`, `LocalStore` (with bank/sub-array helpers), `SPEState`, the
 `spu_timing`). `dfma` on `celledp` corrected to 9/0.
 
 Tests: 58, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan) and as x86-64 under Rosetta
-(ASan+UBSan). Still not built on Linux. The one compiler warning is in GoogleTest's sources.
+(ASan+UBSan). The one compiler warning is in GoogleTest's sources.
 
 ### Verified
 
@@ -82,7 +86,7 @@ the 166 instructions that are not floating point. The 33 floating-point instruct
 implementation they return `Unimplemented` and change nothing.
 
 Tests: 116, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan) and as x86-64 under Rosetta
-(ASan+UBSan). Still not built on Linux.
+(ASan+UBSan).
 
 ### Verified
 
@@ -128,7 +132,7 @@ need an interface (Phase 4).
 
 Tests: 152, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). The 151 before the review
 fixes also passed as x86-64 under Rosetta (ASan+UBSan); local Rosetta builds have since been
-dropped. Still not built on Linux.
+dropped.
 
 Review fixes: `Machine::step_insn` now passes the machine's profile (it ran everything as `cell`),
 and configuration fails if an estimate table has the wrong number of rows.
@@ -180,8 +184,7 @@ signals, problem-state and privilege-2 MMIO, main storage with aliased SPE areas
 MFC queues (single, list, stall-and-notify, atomic), and the isolation state machine. All 199
 instructions now execute. `Machine::step_cycle()` drives the MFCs, isolation and decrementers.
 
-Tests: 207, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
-x86-64 since Phase 3's review fixes.
+Tests: 207, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan).
 
 ### Verified (against CBEA / PH text and `references/`)
 
@@ -235,8 +238,7 @@ and the single-ported Local Store with its 6- and 4-stage pipelines and 3-level 
 (`exec.hpp`). Reserved and wrong-direction channel accesses now behave as retail hardware. `fesd`/`frds` on `celledp` are 9/0
 (`references/PROVENANCE.md` item 4).
 
-Tests: 254, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
-x86-64.
+Tests: 254, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan).
 
 ### Verified (hand-computed cycle counts)
 
@@ -294,8 +296,7 @@ are no host threads. Timed PPE traffic (`ppe_put`, `ppe_get`). `CycleSnapshot` h
 and arbiter. New events: `EibCommand`, `EibGrant`, `EibDeny`, `EibHop`, `EibDelivered`, `MicQueued`,
 `MicGrant`, `MicWait`, `MicDone`, `SnoopInvalidate`.
 
-Tests: 267, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
-x86-64.
+Tests: 267, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan).
 
 Nine Phase 4/5 tests relied on data moving in the step that sent it; they now wait for completion,
 with the same behavioural assertions.
@@ -338,8 +339,7 @@ Delivered: `spu_trace` (JSONL and instruction traces, `TimingCollector` report),
 debugger, the umbrella header `spu/spu.hpp` (CMake target `spu::spu`), `spu_kernels`, and four
 microbenchmarks run from ELF images on `step_cycle()`. No change to `spu_core` or `spu_timing`.
 
-Tests: 282, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan). Not built on Linux or
-x86-64.
+Tests: 282, all passing on macOS arm64 (RelWithDebInfo and ASan+UBSan).
 
 ### Verified
 
